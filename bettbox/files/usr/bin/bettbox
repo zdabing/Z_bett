@@ -39,6 +39,8 @@ usage: bettbox <command> [args]
     dashboard install | remove               zashboard external-ui
     backup create <file> | restore <file>    local tar backup
     backup push | pull | list                WebDAV (configure bettbox.backup.*)
+    home status|start|stop|restart|render    decoupled homebound listener
+    sub status|start|stop|restart|render|regen-token  client subscription /sub server
     api <METHOD> <path> [json]               mihomo REST passthrough
 EOF
 	exit 2
@@ -101,6 +103,39 @@ dashboard)
 	;;
 backup)
 	sh "$LIBEXEC/backup.sh" "$1" "$2"
+	;;
+home)
+	umask 077
+	case "$1" in
+	start|stop|restart)
+		exec ucode "$LIBEXEC/home.uc" action "$1"
+		;;
+	status|render|hash|gen-cert|gen-password)
+		exec ucode "$LIBEXEC/home.uc" "$@"
+		;;
+	*)
+		echo "usage: bettbox home <status|start|stop|restart|render|gen-cert [host]|gen-password>" >&2
+		exit 2
+		;;
+	esac
+	;;
+sub)
+	umask 077
+	case "$1" in
+	start|stop|restart)
+		exec sh "$LIBEXEC/sub-export.sh" action "$1"
+		;;
+	status|render)
+		exec sh "$LIBEXEC/sub-export.sh" "$1"
+		;;
+	regen-token)
+		exec sh "$LIBEXEC/sub-export.sh" action regen_token
+		;;
+	*)
+		echo "usage: bettbox sub <status|start|stop|restart|render|regen-token>" >&2
+		exit 2
+		;;
+	esac
 	;;
 api)
 	. "$LIBEXEC/common.sh"

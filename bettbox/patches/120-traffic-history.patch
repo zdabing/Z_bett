@@ -16,7 +16,7 @@
  	"github.com/metacubex/mihomo/common/cmd"
  	"github.com/metacubex/mihomo/component/age"
  	"github.com/metacubex/mihomo/component/generator"
-@@ -78,6 +80,59 @@
+@@ -78,6 +80,65 @@
  }
  
  func main() {
@@ -72,6 +72,12 @@
 +			os.Exit(1)
 +		}
 +		return
++	}
++	if len(args) > 0 && args[0] == "bettbox-cert" {
++		os.Exit(bettbox.CertCLI(args[1:]))
++	}
++	if len(args) > 0 && args[0] == "bettbox-sub-serve" {
++		os.Exit(bettbox.SubServeCLI(args[1:]))
 +	}
  	// Defensive programming: panic when code mistakenly calls net.DefaultResolver
  	net.DefaultResolver.PreferGo = true

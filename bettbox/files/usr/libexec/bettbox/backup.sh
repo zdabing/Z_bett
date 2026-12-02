@@ -10,6 +10,7 @@ create() {
 	[ -n "$1" ] || die "usage: backup.sh create <file.tar>"
 	set -- etc/config/bettbox etc/bettbox/profiles etc/bettbox/scripts etc/bettbox/rules
 	[ ! -f /etc/bettbox/nodes.json ] || set -- "$@" etc/bettbox/nodes.json
+	[ ! -d /etc/bettbox/homebound ] || set -- "$@" etc/bettbox/homebound
 	tar -C / -cf "$1" "$@" 2>/dev/null || die "backup failed"
 	chmod 600 "$1" || die "could not secure backup permissions"
 	log "backup written to $1"
@@ -24,7 +25,7 @@ restore() (
 	[ -s "$stage/list" ] || die "empty backup archive"
 	while IFS= read -r entry; do
 		case "$entry" in
-			etc/config/bettbox|etc/bettbox/nodes.json|etc/bettbox/profiles/|etc/bettbox/profiles/*|etc/bettbox/scripts/|etc/bettbox/scripts/*|etc/bettbox/rules/|etc/bettbox/rules/*) ;;
+			etc/config/bettbox|etc/bettbox/nodes.json|etc/bettbox/profiles/|etc/bettbox/profiles/*|etc/bettbox/scripts/|etc/bettbox/scripts/*|etc/bettbox/rules/|etc/bettbox/rules/*|etc/bettbox/homebound/|etc/bettbox/homebound/*) ;;
 			*) die "backup contains an unexpected path" ;;
 		esac
 		case "/$entry/" in *'/../'*|*'/./'*|*'//'*) die "backup contains an unsafe path" ;; esac
@@ -44,15 +45,33 @@ restore() (
 		chmod 600 /etc/bettbox/nodes.json || die "could not secure restored node library"
 	fi
 	local directory
-	for directory in profiles scripts rules; do
+	for directory in profiles scripts rules homebound; do
 		if [ -d "$stage/etc/bettbox/$directory" ]; then
 			[ ! -L "$BETTBOX_ETC/$directory" ] || die "restore target must not be a symbolic link"
 			mkdir -p "$BETTBOX_ETC/$directory" || die "restore directory failed"
 			cp -R "$stage/etc/bettbox/$directory/." "$BETTBOX_ETC/$directory/" || die "restore files failed"
+			if [ "$directory" = "homebound" ]; then
+				chmod 700 "$BETTBOX_ETC/homebound" 2>/dev/null || true
+				chmod 600 "$BETTBOX_ETC/homebound/"*.pem 2>/dev/null || true
+			fi
 		fi
 	done
 	sh /usr/libexec/bettbox/router-settings.sh || die "restore settings migration failed"
 	/usr/bin/bettbox apply-service || die "restored configuration could not be applied"
+	if [ "$(uci_get bettbox.home.enabled)" = "1" ]; then
+		/etc/init.d/bettbox-home enable 2>/dev/null || true
+		/etc/init.d/bettbox-home restart 2>/dev/null || true
+	else
+		/etc/init.d/bettbox-home stop 2>/dev/null || true
+		/etc/init.d/bettbox-home disable 2>/dev/null || true
+	fi
+	if [ "$(uci_get bettbox.sub.enabled)" = "1" ]; then
+		/etc/init.d/bettbox-sub enable 2>/dev/null || true
+		/etc/init.d/bettbox-sub restart 2>/dev/null || true
+	else
+		/etc/init.d/bettbox-sub stop 2>/dev/null || true
+		/etc/init.d/bettbox-sub disable 2>/dev/null || true
+	fi
 	log "restored from $1"
 )
 

@@ -335,7 +335,7 @@ return baseclass.extend({
 		var loaded = false, loading = null;
 		function activate() {
 			if (loaded || loading) return loading || Promise.resolve();
-			host.replaceChildren(UI.panel('资源与维护', 'layers', [E('p', { 'class': 'small muted', role: 'status' }, '正在读取核心、Geo 与维护信息…')]));
+			host.replaceChildren(UI.skeleton('cards'));
 			loading = Promise.all([
 				getResources(),
 				getStatus(),

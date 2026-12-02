@@ -1,5 +1,14 @@
 # 更新日志
 
+## v2026.12.02 · 2026-12-02
+
+面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r18` 和 `luci-app-bettbox 1.20.3-r1`。
+
+- **同步上游 `appshubcc/Bettbox v1.20.3` 核心与托管分流**：更新上游 Mihomo 核心源码基线至 `v1.20.3`（继续通过编译标签裁减重型桌面组网组件以控制路由体积），同步 `managed-routing.js` / `managed-routing.json`（`v7`，DoH 分流解析、`nvidia_cn` / `synology` / `private_ip` 规则与 `sniffer`/`arc` 优化，保留 QuickJS-NG 兼容守卫）与 `profile_merge.go` 内置规则组保序逻辑；额外合入 APNs 5223 推送直连与国内 `cn` + `cn_ip` QUIC 免阻断规则；概览页切换代理模式支持自动关闭旧连接（新增 `close_connections` 设置开关，默认开启）。
+- **内置独立「一键内网回家」通道（`bettbox-home`）**：复用 Mihomo 原生服务端监听（首选 AnyTLS，可选 Trojan / SS-2022），通过独立 `procd` 进程解耦运行、自动检测并放行 LAN 网段（默认仅放行内网，可选走主代理/直连）、自动管理 `fw4` 入站规则，支持 10 年自签 ECC 证书 / 本地路径 / PEM 上传并输出分享 URI、Clash 配置片段与二维码；同步纳入 sysupgrade 与备份恢复。
+- **内置轻量 `/sub` 客户端订阅分发（`bettbox-sub`）**：新增 `/usr/bin/mihomo bettbox-sub-serve` 与 `配置 → 订阅分发` 标签页，零额外依赖支持局域网 / 内网回家 / `127.0.0.1`（Nginx/Lucky 反代）/ 公网访问，自动剥离路由器专属字段并透传或汇总 `Subscription-Userinfo` 流量与到期头，可选自动注入「内网回家」节点与 LAN 分流规则。
+- **LuCI 极简现代工具界面重构（Z Design System）**：依据 `DESIGN.md` 对全站 6 大页面与设置模块完成信息架构与视觉统一，补全引导、空状态与骨架加载态，并将运行日志合并进「诊断」工具集；同步调整 `menu.d`、`ui.js`/`ui.css` 与各业务视图。
+
 ## v2026.11.27 · 2026-11-27
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r17` 和 `luci-app-bettbox 1.20.0-r2`。

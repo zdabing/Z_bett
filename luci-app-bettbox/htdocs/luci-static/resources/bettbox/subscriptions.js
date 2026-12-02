@@ -7,6 +7,7 @@
 'require bettbox.subscription-editor as Editor';
 'require bettbox.script-manager as Scripts';
 'require bettbox.node-library as Nodes';
+'require bettbox.sub-publish as SubPublish';
 
 var profilesRPC = rpc.declare({ object: 'bettbox', method: 'get_profiles' });
 var scriptsRPC = rpc.declare({ object: 'bettbox', method: 'get_scripts' });
@@ -27,7 +28,7 @@ function load(fresh) {
 	});
 }
 function mount() {
-	[['bettbox-subscriptions-css','subscriptions.css','20261127-3'],['bettbox-scripts-css','scripts.css','20261127-3']].forEach(function(item) {
+	[['bettbox-subscriptions-css','subscriptions.css','20261202-3'],['bettbox-scripts-css','scripts.css','20261202-2']].forEach(function(item) {
 		if (!document.getElementById(item[0])) document.head.appendChild(E('link', { id: item[0], rel: 'stylesheet', href: L.resource('bettbox/' + item[1]) + '?v=' + item[2] }));
 	});
 }
@@ -69,11 +70,11 @@ return baseclass.extend({
 		var profiles = data[0].profiles, scripts = data[1].scripts, nodes = (data[2] && Array.isArray(data[2].nodes)) ? data[2].nodes : [], active = uci.get('bettbox','config','profile') || '';
 		var searchParams = new URLSearchParams(window.location.search);
 		var urlSection = searchParams.get('section');
-		var section = urlSection === 'scripts' ? 'scripts' : (urlSection === 'nodes' ? 'nodes' : 'profiles');
+		var section = urlSection === 'scripts' ? 'scripts' : (urlSection === 'nodes' ? 'nodes' : (urlSection === 'publish' ? 'publish' : 'profiles'));
 		var urlEdit = searchParams.get('edit') || '', urlTab = searchParams.get('tab') || '', urlFocus = searchParams.get('focus') || '';
 		var panel = E('div', { id: 'bettbox-subscription-panel', role: 'tabpanel' }), tabs = E('div', { 'class': 'hub-tabs', role: 'tablist', 'aria-label': '订阅管理分区' });
 		var summary = E('span', { 'class': 'hub-section-summary' }), notice = E('div', { 'class': 'hub-live-note', role: 'status' });
-		var buttons = {}, manager = null, nodeManager = null, refreshing = null, busy = false, root, actions;
+		var buttons = {}, manager = null, nodeManager = null, pubManager = null, refreshing = null, busy = false, root, actions;
 		function edit(p, script, tab, focus) { return Editor.open({ profile: p, scripts: scripts, active: p.id === active, tab: tab || (script ? 'routing' : 'basic'), script: script, focus: focus, onSaved: refresh }); }
 		function scriptSettings(p) { return Editor.open({ profile: p, scripts: scripts, active: p.id === active, tab: 'routing', onSaved: refresh }); }
 		function createManager() {
@@ -81,6 +82,7 @@ return baseclass.extend({
 			manager = Scripts.create({ scripts: scripts, profiles: profiles, notice: notice, onChanged: refresh, onConfigure: function(p, script) { if (script) edit(p, script); else scriptSettings(p); } });
 			if (nodeManager) nodeManager.updateData(nodes, profiles);
 			else nodeManager = Nodes.create({ nodes: nodes, profiles: profiles, notice: notice, onChanged: refresh });
+			if (!pubManager) pubManager = SubPublish.create({ onNotify: function(msg) { notice.textContent = msg; } });
 		}
 		function refresh() {
 			if (refreshing) return refreshing;
@@ -337,9 +339,10 @@ return baseclass.extend({
 		function draw() {
 			if (!root) return;
 			var tabMeta = {
-				profiles: ['订阅管理', profiles.length],
-				scripts: ['脚本管理', scripts.length],
-				nodes: ['节点库', nodes.length]
+				profiles: ['订阅管理', String(profiles.length)],
+				scripts: ['脚本管理', String(scripts.length)],
+				nodes: ['节点库', String(nodes.length)],
+				publish: ['订阅分发', '/sub']
 			};
 			Object.keys(buttons).forEach(function(key) {
 				var b = buttons[key], meta = tabMeta[key];
@@ -352,7 +355,7 @@ return baseclass.extend({
 			var enabledNodes = nodes.filter(function(n) { return n && n.enabled; }).length;
 			summary.textContent = section === 'profiles'
 				? '当前使用 · ' + (selected ? selected.label || selected.id : '未选用')
-				: (section === 'nodes' ? '已启用 ' + enabledNodes + ' / ' + nodes.length + ' 个节点' : '按订阅配置开关');
+				: (section === 'nodes' ? '已启用 ' + enabledNodes + ' / ' + nodes.length + ' 个节点' : (section === 'publish' ? '路由器作为多端订阅源' : '按订阅配置开关'));
 			panel.setAttribute('aria-labelledby', buttons[section].id);
 			if (section === 'scripts') {
 				panel.replaceChildren(manager.element); actions.replaceChildren(UI.button('导入脚本', function() { manager.add(); }, 'primary', 'plus')); manager.activate();
@@ -367,6 +370,10 @@ return baseclass.extend({
 					UI.button('导入节点', function() { nodeManager.add(); }, 'primary', 'plus')
 				);
 				nodeManager.activate();
+			} else if (section === 'publish') {
+				panel.replaceChildren(pubManager.element);
+				actions.replaceChildren(UI.button('刷新状态', function() { return pubManager.reload(); }, '', 'refresh'));
+				pubManager.activate();
 			} else {
 				var byId = Object.create(null);
 				profiles.forEach(function(item) { byId[item.id] = item; });
@@ -374,16 +381,41 @@ return baseclass.extend({
 				var merge = UI.button('合并订阅', function() { return mergeProfiles(); }, '', 'layers');
 				merge.disabled = busy || profiles.filter(function(p) { return p.file && !(p.merge_members || []).some(Boolean); }).length < 2;
 				actions.replaceChildren(updateAll, merge, UI.button('添加订阅', add, 'primary', 'plus'));
-				panel.replaceChildren(profiles.length ? E('div', { 'class': 'hub-grid' }, profiles.map(function(p) { return card(p, byId); })) : E('section', { 'class': 'panel hub-empty' }, [E('span', { 'class': 'hub-icon' }, UI.icon('file')), E('h2', {}, '还没有订阅'), UI.button('添加订阅', add, 'primary', 'plus')]));
+				if (profiles.length) {
+					panel.replaceChildren(E('div', { 'class': 'hub-grid' }, profiles.map(function(p) { return card(p, byId); })));
+				} else {
+					var guide = UI.onboarding('快速开始使用 Bettbox', '三步完成透明网关订阅导入与分流部署', [
+						{ num: 1, title: '导入订阅或节点', desc: '输入 Clash/Mihomo 订阅链接或上传本地 YAML 文件。', state: 'active' },
+						{ num: 2, title: '确认透明代理模式', desc: '默认 TUN 虚拟网卡开箱即用，可按需开启设备分流。', state: 'pending' },
+						{ num: 3, title: '启动核心服务', desc: '前往概览一键启动即可开始低延迟智能分流。', state: 'pending' }
+					]);
+					var emptyCard = UI.empty(
+						'尚未添加任何订阅配置',
+						'导入 Clash / Mihomo 订阅链接或本地 YAML，Bettbox 将自动解析节点与分流规则。',
+						[
+							UI.button('从链接导入订阅', add, 'primary', 'plus'),
+							UI.button('导入本地文件', importFile, '', 'file'),
+							UI.button('切换至节点库', function() {
+								section = 'nodes';
+								var url = new URL(window.location.href);
+								url.searchParams.set('section', 'nodes');
+								window.history.replaceState({}, '', url.href);
+								draw();
+							}, 'soft', 'layers')
+						],
+						'file'
+					);
+					panel.replaceChildren(E('div', { 'class': 'stack' }, [guide, emptyCard]));
+				}
 			}
 		}
-		[['profiles','订阅管理'],['scripts','脚本管理'],['nodes','节点库']].forEach(function(item) {
+		[['profiles','订阅与合并'],['scripts','覆写脚本'],['nodes','自建节点库'],['publish','订阅分发']].forEach(function(item) {
 			var b = E('button', { type: 'button', role: 'tab', id: 'bettbox-sub-tab-' + item[0], 'aria-controls': panel.id }, [E('span', {}, item[1]), E('em', {}, '0')]); buttons[item[0]] = b;
 			b.addEventListener('click', function() { section = item[0]; var url = new URL(window.location.href); url.searchParams.set('section', section); window.history.replaceState({}, '', url.href); draw(); }); tabs.appendChild(b);
 		});
 		createManager();
 		actions = E('div', { 'class': 'button-row hub-section-actions' });
-		root = UI.page('profiles', '订阅', [], [E('div', { 'class': 'subscription-hub' }, [E('div', { 'class': 'hub-section-bar' }, [E('div', { 'class': 'hub-section-left' }, [tabs, summary]), actions]), notice, panel])]);
+		root = UI.page('profiles', '配置', [], [E('div', { 'class': 'subscription-hub' }, [E('div', { 'class': 'hub-section-bar' }, [E('div', { 'class': 'hub-section-left' }, [tabs, summary]), actions]), notice, panel])]);
 		draw();
 		if (urlEdit && section === 'profiles') {
 			var editTarget = profiles.find(function(p) { return p.id === urlEdit; });

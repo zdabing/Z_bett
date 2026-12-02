@@ -22,6 +22,8 @@
 					"managed_catalog",
 					"get_nodes",
 					"test_node",
+					"home_info",
+					"sub_info",
 					"diagnostic_start",
 					"diagnostic_status"
 				]
@@ -56,7 +58,13 @@
 					"save_node",
 					"del_node",
 					"reorder_nodes",
-					"register_warp"
+					"register_warp",
+					"home_save",
+					"home_action",
+					"home_gen_cert",
+					"home_save_cert",
+					"sub_save",
+					"sub_action"
 				]
 			},
 			"uci": [

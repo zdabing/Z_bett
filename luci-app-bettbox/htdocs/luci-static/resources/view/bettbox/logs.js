@@ -54,8 +54,13 @@ function sliceAfterCleared(clean, anchor) {
 }
 
 function logLevel(line) {
-	if (/\bcrond(?:\[\d+\])?:\s+USER\b/i.test(line))
+	if (/\bcrond(?:\[\d+\])?:\s+USER\b/i.test(line)) {
+		var cronLevel = line.match(/\b(?:kern|user|daemon|cron|auth|authpriv|syslog|lpr|mail|news|uucp|ftp|local[0-7])\.([a-z]+)\b/i);
+		if (cronLevel && ['err', 'crit', 'alert', 'emerg', 'fatal', 'panic', 'warn'].indexOf(cronLevel[1].toLowerCase()) >= 0) {
+			return cronLevel[1].toLowerCase() === 'warn' ? 'warning' : 'error';
+		}
 		return 'info';
+	}
 	// procd wraps core stdout as daemon.info; the core's level is authoritative.
 	var match = line.match(/\blevel=(?:"([a-z]+)"|([a-z]+))/i);
 	if (!match)
@@ -91,7 +96,7 @@ return view.extend({
 			 E('div',{'class':'log-body',title:line},record.body)
 		 ]);
 	 });
-	 var empty=cleared.length&&!base.length?UI.empty('暂无新日志','已清空当前视图，后续新产生的日志会自动显示。'):UI.empty('没有匹配日志','可切换级别或清除搜索条件。');
+	 var empty=cleared.length&&!base.length?UI.empty('暂无新日志','已清空当前视图，后续新产生的日志会自动显示。',[UI.button('恢复显示历史',function(){cleared=[];saveCleared([]);draw();},'soft','refresh')],'list'):UI.empty('没有匹配日志','可切换级别或清除搜索条件。',[UI.button('重置筛选',function(){filter='';level='';Array.from(chips.children).forEach(function(c,idx){c.classList.toggle('active',idx===0);c.setAttribute('aria-pressed',String(idx===0));});var si=toolbar.querySelector('input[type="search"]');if(si)si.value='';draw();},'primary','refresh')],'search');
 	 list.replaceChildren.apply(list,entries.length?entries:[empty]);
 	 state.textContent=(paused?'已暂停 · ':'实时刷新 · ')+shown.length+' 条 / 最近 300 条';
  }

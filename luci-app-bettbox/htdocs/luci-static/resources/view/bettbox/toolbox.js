@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require bettbox.ui as UI';
+'require bettbox.logs-panel as LogsPanel';
 
 var statusRPC = rpc.declare({ object: 'bettbox', method: 'get_status' });
 
@@ -9,7 +10,8 @@ var TOOLS = [
 	['health', '网络健康', 'activity', '分层诊断核心与 DNS 链路', 'blue'],
 	['trace', '路由追踪', 'route', '查看目标命中的规则与出口链', 'green'],
 	['dns', 'DNS 查询', 'globe', '对比核心 DNS 与系统解析', 'teal'],
-	['traffic', '流量统计', 'traffic', '域名、节点与规则用量明细', 'purple']
+	['traffic', '流量统计', 'traffic', '域名、节点与规则用量明细', 'purple'],
+	['logs', '运行日志', 'list', '实时查看与筛选核心及服务日志', 'orange']
 ];
 
 var HEALTH_LAYERS = [
@@ -182,7 +184,7 @@ return view.extend({
 			document.head.appendChild(E('link', {
 				id: 'bettbox-health-css',
 				rel: 'stylesheet',
-				href: L.resource('bettbox/health.css') + '?v=20261127-3'
+				href: L.resource('bettbox/health.css') + '?v=20261202-2'
 			}));
 		}
 
@@ -240,8 +242,16 @@ return view.extend({
 
 		var tabButtons = Object.create(null);
 		var workspace = E('div', { 'class': 'bb-tb-workspace', role: 'tabpanel' });
+		var pageRoot = null;
+		var logsPanel = null;
+
+		function ensureLogsPanel() {
+			if (!logsPanel) logsPanel = LogsPanel.create(pageRoot);
+			return logsPanel;
+		}
 
 		function selectTool(id, skipUrl) {
+			if (active === 'logs' && id !== 'logs' && logsPanel) logsPanel.deactivate();
 			active = id;
 			if (!skipUrl) {
 				var url = new URL(window.location.href);
@@ -251,6 +261,9 @@ return view.extend({
 			draw();
 			if (id === 'traffic' && !states.traffic.loaded && !states.traffic.loading) {
 				loadTraffic();
+			}
+			if (id === 'logs' && logsPanel) {
+				logsPanel.activate();
 			}
 		}
 
@@ -1110,6 +1123,7 @@ return view.extend({
 			if (active === 'trace') body = renderTrace();
 			else if (active === 'dns') body = renderDns();
 			else if (active === 'traffic') body = renderTraffic();
+			else if (active === 'logs') body = ensureLogsPanel().element;
 			else body = renderHealth();
 
 			workspace.replaceChildren(UI.panel(meta[1], meta[2], body));
@@ -1134,12 +1148,14 @@ return view.extend({
 			return btn;
 		}));
 
-		draw();
-		if (active === 'traffic') loadTraffic();
-
-		return UI.page('toolbox', '工具箱', [], [
+		pageRoot = UI.page('toolbox', '诊断', [], [
 			E('div', { 'class': 'bb-tb-page' }, [tabBar, workspace])
 		]);
+		draw();
+		if (active === 'traffic') loadTraffic();
+		if (active === 'logs' && logsPanel) logsPanel.activate();
+
+		return pageRoot;
 	},
 
 	handleSaveApply: null,

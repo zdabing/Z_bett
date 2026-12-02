@@ -4,6 +4,7 @@
 'require uci';
 'require bettbox.ui as UI';
 'require bettbox.device-control as DeviceControl';
+'require bettbox.homebound as Homebound';
 'require bettbox.resources-panel as ResourcesPanel';
 var callApply=rpc.declare({object:'bettbox',method:'apply'}),commit=rpc.declare({object:'uci',method:'commit',params:['config']});
 var callProxyGroups=rpc.declare({object:'bettbox',method:'api_proxy',params:['method','path','body']});
@@ -15,7 +16,8 @@ var SCHEMA = [
 		{ opt: 'traffic_retention', kind: 'list', label: _('流量记录保留'), list: [ ['7', _('7 天')], ['14', _('14 天')], ['30', _('30 天')] ], ph: '7' },
 		{ opt: 'ipv6', kind: 'flag', label: _('IPv6') },
 		{ opt: 'watchdog', kind: 'flag', label: _('看门狗'), sub: _('健康检查失败自动重启内核') },
-		{ opt: 'traffic_history', kind: 'flag', label: _('记录历史流量') }
+		{ opt: 'traffic_history', kind: 'flag', label: _('记录历史流量') },
+		{ opt: 'close_connections', kind: 'flag', def: '1', label: _('切换模式关闭连接'), sub: _('切换规则 / 全局 / 直连模式时自动断开现有连接') }
 	] },
 	{ category: 'network', section: 'config', icon: 'shield', title: _('透明代理与端口'), opts: [
 		{ opt: 'transparent_mode', kind: 'list', label: _('透明代理'), sub: _('TUN 内核自管路由；TPROXY/REDIR 走 nftables'), list: [ ['tun', 'TUN (推荐)'], ['tproxy', 'TPROXY (TCP+UDP)'], ['redir', 'REDIR (仅 TCP)'], ['off', '关闭'] ] },
@@ -59,7 +61,7 @@ var SCHEMA = [
 
 function fieldFor(cfg,o){
 	var value=cfg[o.opt],control;
-	if(o.kind==='flag'){control=E('button',{type:'button','class':'switch'+(value==='1'?'':' off'),role:'switch','aria-checked':String(value==='1'),'aria-label':o.label});control.checked=value==='1';control.addEventListener('click',function(){control.checked=!control.checked;control.classList.toggle('off',!control.checked);control.setAttribute('aria-checked',String(control.checked));control.dispatchEvent(new Event('change',{bubbles:true}));});return control;}
+	if(o.kind==='flag'){var on=value==null?o.def==='1':value==='1';control=E('button',{type:'button','class':'switch'+(on?'':' off'),role:'switch','aria-checked':String(on),'aria-label':o.label});control.checked=on;control.addEventListener('click',function(){control.checked=!control.checked;control.classList.toggle('off',!control.checked);control.setAttribute('aria-checked',String(control.checked));control.dispatchEvent(new Event('change',{bubbles:true}));});return control;}
 	if(o.kind==='list'){control=E('select',{'class':'field','aria-label':o.label},(o.list||[]).map(function(item){return E('option',{value:item[0]},item[1]||item[0]);}));control.value=value||o.list[0][0];return control;}
 	if(o.kind==='list-multi'){control=E('textarea',{'class':'field',rows:2,'aria-label':o.label,autocomplete:'off'});control.value=Array.isArray(value)?value.join('\n'):value||'';if(o.ph)control.placeholder=o.ph;return control;}
 	var numeric=/(?:port$|interval$|mtu$)/.test(o.opt);control=E('input',{'class':'field',type:o.pass?'password':numeric?'number':'text','aria-label':o.label,autocomplete:o.pass?'new-password':'off'});control.value=value==null?'':value;if(o.ph)control.placeholder=o.ph;if(numeric)control.min='0';return control;
@@ -94,8 +96,8 @@ function watchField(control,o,changed){
 }
 return view.extend({
 	load:function(){return Promise.all([uci.load('bettbox'),callProxyGroups('GET','/proxies','').catch(function(){return null;})]);},
-	render:function(data){var inputs=[],selected='general',content=E('div',{'class':'settings-content','role':'region','aria-label':'常规设置'}),sections=[],categories=[['general','常规','settings'],['network','网络与代理','lan'],['devices','设备控制','lan'],['resources','资源与维护','layers']],tunPanel=null;
-		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261127-4'}));
+	render:function(data){var inputs=[],selected='general',content=E('div',{'class':'settings-content','role':'region','aria-label':'基础与外观设置'}),sections=[],categories=[['general','基础与外观','settings'],['network','代理与 DNS','lan'],['devices','设备分流','lan'],['home','内网回家','home'],['resources','内核与维护','layers']],tunPanel=null;
+		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261202-2'}));
 		var rawCat=new URLSearchParams(window.location.search).get('category'),openFold=rawCat==='other';
 		var requested=(rawCat==='tun'||rawCat==='dns'||rawCat==='other')?'network':rawCat;
 		if(categories.some(function(c){return c[0]===requested;}))selected=requested;
@@ -172,10 +174,14 @@ return view.extend({
 		}else{
 			sections.push({panel:appearancePanel,category:'general'});content.appendChild(appearancePanel);
 		}
+		var homePanel=Homebound.create();
+		homePanel.element.hidden=selected!=='home';
+		sections.push({panel:homePanel.element,category:'home'});content.appendChild(homePanel.element);
 		var resourcesPanel=ResourcesPanel.create();
 		resourcesPanel.element.hidden=selected!=='resources';
 		sections.push({panel:resourcesPanel.element,category:'resources'});content.appendChild(resourcesPanel.element);
 		if(selected==='devices')devicePanel.loadDevices();
+		if(selected==='home')homePanel.activate();
 		if(selected==='resources')resourcesPanel.activate();
 		syncDeviceControls();
 		var nav=E('nav',{'class':'settings-categories','aria-label':'设置类别'},categories.map(function(c){
@@ -183,8 +189,9 @@ return view.extend({
 			b.addEventListener('click',function(){
 				selected=c[0];Array.from(nav.children).forEach(function(x){x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});
 				sections.forEach(function(s){s.panel.hidden=s.category!==selected;});content.setAttribute('aria-label',c[1]+'设置');
-				bar.hidden=selected==='resources';
+				bar.hidden=selected==='resources'||selected==='home';
 				if(selected==='devices')devicePanel.loadDevices();
+				if(selected==='home')homePanel.activate();
 				if(selected==='resources')resourcesPanel.activate();
 				syncDeviceControls();
 				inputs.forEach(function(it){it.read();});
@@ -229,7 +236,7 @@ return view.extend({
 			}).finally(function(){devicePanel.setDisabled(false);inputs.forEach(function(it){it.control.disabled=false;});syncDeviceControls();});
 		}
 		var bar=E('div',{'class':'save-bar settings-save-bar'},[E('div',{'role':'status','aria-live':'polite'},[state]),E('div',{'class':'button-row'},[UI.button('撤销',function(){window.location.reload();}),UI.button('保存并应用',save,'primary','save')])]);
-		bar.hidden=selected==='resources';
+		bar.hidden=selected==='resources'||selected==='home';
 		var root=UI.page('settings','设置',[],[E('div',{'class':'settings-layout'},[nav,content]),bar]);root.classList.add('bb-settings');return root;
 	},handleSaveApply:null,handleSave:null,handleReset:null
 });

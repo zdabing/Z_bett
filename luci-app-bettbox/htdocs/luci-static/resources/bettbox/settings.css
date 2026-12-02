@@ -4,11 +4,11 @@
 .bb-app.bb-settings .device-fallback-controls>.setting-help{margin:0 0 8px;color:var(--muted);font-size:12px;line-height:1.45}
 .bb-app.bb-settings .device-fallback-list{display:grid;gap:8px;margin-bottom:10px}
 .bb-app.bb-settings .device-fallback-list:empty{margin-bottom:0}
-.bb-app.bb-settings .device-fallback-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(156px,210px) auto;gap:8px 10px;align-items:start;padding:7px 10px;border:1px solid var(--bb-line);border-radius:9px;background:var(--surface-solid,var(--surface))}
+.bb-app.bb-settings .device-fallback-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(156px,210px) auto;gap:8px 10px;align-items:start;padding:7px 10px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,8px);background:var(--surface-solid,var(--surface))}
 .bb-app.bb-settings .device-fallback-row:focus-within{position:relative;z-index:10}
 .bb-app.bb-settings .device-fallback-row>div,.bb-app.bb-settings .device-fallback-row>label{min-width:0;margin:0}
 .bb-app.bb-settings .device-fallback-row .input-label{margin:0 0 4px;font-size:11px;font-weight:500;line-height:14px;color:var(--secondary)}
-.bb-app.bb-settings .device-fallback-row select,.bb-app.bb-settings .device-fallback-row .bb-select-trigger{width:100%;max-width:none;height:32px;min-height:32px;margin:0;padding:3px 9px;border:1px solid var(--bb-line);border-radius:7px;background:var(--surface-solid,var(--surface));font-size:12.5px;line-height:1.35}
+.bb-app.bb-settings .device-fallback-row select,.bb-app.bb-settings .device-fallback-row .bb-select-trigger{width:100%;max-width:none;height:32px;min-height:32px;margin:0;padding:3px 9px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,8px);background:var(--surface-solid,var(--surface));font-size:12.5px;line-height:1.35}
 .bb-app.bb-settings .device-fallback-row>.btn{height:32px;min-height:32px;margin-top:18px;padding:0 10px;font-size:12px;white-space:nowrap}
 .bb-app.bb-settings .device-fallback-controls>.btn{height:30px;min-height:30px;padding:0 10px;font-size:12px}
 @media(max-width:599px){.bb-app.bb-settings .device-fallback-row{grid-template-columns:minmax(0,1fr) auto;padding:9px}.bb-app.bb-settings .device-fallback-row>div{grid-column:1/-1}.bb-app.bb-settings .device-fallback-row select,.bb-app.bb-settings .device-fallback-row .bb-select-trigger{height:44px;min-height:44px;font-size:16px}.bb-app.bb-settings .device-fallback-row>.btn{height:44px;min-height:44px;margin-top:18px}.bb-app.bb-settings .device-fallback-controls>.btn{height:40px;min-height:40px}.bb-app.bb-settings .device-fallback-controls{padding:2px 14px 12px}}
@@ -41,7 +41,7 @@
 .bb-app.bb-settings .settings-fold[open] .settings-fold-hint .ico{transform:rotate(180deg)}
 .bb-app.bb-settings .settings-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:2px 18px 14px;min-width:0}
 .bb-app.bb-settings .settings-form>.settings-form-help{grid-column:1/-1;margin-bottom:2px}
-.bb-app.bb-settings .setting-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;min-height:44px;padding:5px 10px 5px 12px;border:1px solid var(--bb-line);border-radius:10px;background:var(--surface-solid,var(--surface));transition:border-color .15s}
+.bb-app.bb-settings .setting-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;min-height:44px;padding:5px 10px 5px 12px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,8px);background:var(--surface-solid,var(--surface));transition:border-color .15s}
 .bb-app.bb-settings .setting-row:focus-within{border-color:color-mix(in srgb,var(--bb-accent) 45%,var(--bb-line))}
 .bb-app.bb-settings .setting-row[hidden]{display:none!important}
 .bb-app.bb-settings .setting-row.wide{grid-column:1/-1;grid-template-columns:136px minmax(0,1fr);gap:12px}

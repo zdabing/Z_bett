@@ -2,7 +2,7 @@
 .bb-app .v4-load-more{grid-column:1/-1;justify-content:center;min-height:44px;color:var(--muted)}
 .bb-app.v4-proxies .v4-groups.v4-inactive{display:block}
 .bb-app.v4-proxies .v4-state-card{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:300px;padding:36px 24px;text-align:center}
-.bb-app .v4-state-symbol{display:flex;align-items:center;justify-content:center;width:52px;height:52px;border-radius:15px;background:var(--soft);color:var(--bb-accent)}
+.bb-app .v4-state-symbol{display:flex;align-items:center;justify-content:center;width:52px;height:52px;border-radius:var(--bb-radius,12px);background:var(--soft);color:var(--bb-accent)}
 .bb-app .v4-state-symbol>.ico{width:26px;height:26px;stroke-width:1.6}
 .bb-app .v4-state-card h2{margin:18px 0 12px;font-size:20px;font-weight:600;line-height:1.4;letter-spacing:-.3px}
 .bb-app .v4-state-profile{display:flex;justify-content:center;align-items:baseline;gap:9px;max-width:100%;font-size:12px;color:var(--muted)}
@@ -22,11 +22,11 @@
 .bb-app .v4-node-info>.ico{width:14px;height:14px}
 .bb-app .bb-proxy-share{display:grid;gap:14px}
 .bb-app .bb-proxy-share-meta{display:flex;gap:8px;flex-wrap:wrap}
-.bb-app .bb-qr-card{display:flex;justify-content:center;align-items:center;padding:12px;border:1px solid var(--bb-line);border-radius:12px;background:#ffffff;width:fit-content;margin:0 auto}
+.bb-app .bb-qr-card{display:flex;justify-content:center;align-items:center;padding:12px;border:1px solid var(--bb-line);border-radius:var(--bb-radius,12px);background:#ffffff;width:fit-content;margin:0 auto}
 .bb-app .bb-qr-card svg{display:block;max-width:100%;height:auto}
 .bb-app .bb-proxy-share-row{display:flex;gap:8px;align-items:center}
 .bb-app .bb-proxy-share-row .field{flex:1;min-width:0}
 .bb-app .bb-proxy-share-row .btn{flex-shrink:0}
-.bb-app .bb-proxy-yaml{margin:0;padding:12px 14px;border:1px solid var(--bb-line);border-radius:10px;background:var(--subtle);color:var(--ink);font-size:12px;line-height:1.55;max-height:220px;overflow:auto;white-space:pre;user-select:all}
+.bb-app .bb-proxy-yaml{margin:0;padding:12px 14px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,8px);background:var(--subtle);color:var(--ink);font-size:12px;line-height:1.55;max-height:220px;overflow:auto;white-space:pre;user-select:all}
 .bb-app .bb-proxy-share-actions{margin-top:14px;justify-content:flex-end;flex-wrap:wrap}
 @media(max-width:599px){.bb-app .v4-node-info.btn{min-width:34px;width:34px;min-height:36px;height:36px}.bb-app .bb-proxy-share-row{flex-direction:column;align-items:stretch}}

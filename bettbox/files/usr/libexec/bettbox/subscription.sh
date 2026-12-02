@@ -160,6 +160,7 @@ update() {
 	else
 		update_one "$1" && refresh_merges "$1"
 	fi
+	(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled >/dev/null 2>&1) &
 }
 
 refresh_merges() {
@@ -183,6 +184,7 @@ update_all() {
 		sleep 2
 	done
 	refresh_merges "$updated" || result=1
+	(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled >/dev/null 2>&1) &
 	[ -z "$failed" ] || result=1
 	return "$result"
 }
@@ -202,6 +204,7 @@ cron() {
 		fi
 	done
 	refresh_merges "$updated" || result=1
+	(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled >/dev/null 2>&1) &
 	[ -z "$failed" ] || result=1
 	return "$result"
 }

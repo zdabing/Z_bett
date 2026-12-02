@@ -106,6 +106,7 @@ apply() (
 	fi
 
 	mv -f "$out" "$BETTBOX_RUN/config.yaml"
+	(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled >/dev/null 2>&1) &
 )
 
 # Hot-apply through the controller API when the core is running, like

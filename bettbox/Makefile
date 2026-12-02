@@ -7,8 +7,8 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=bettbox
 PKG_VERSION:=1.19.34
-PKG_RELEASE:=17
-BETTBOX_UPSTREAM_VERSION:=1.20.0
+PKG_RELEASE:=18
+BETTBOX_UPSTREAM_VERSION:=1.20.3
 
 PKG_MAINTAINER:=Bettbox for OpenWrt contributors
 PKG_LICENSE:=GPL-3.0
@@ -19,7 +19,7 @@ PKG_LICENSE:=GPL-3.0
 # download.pl appends PKG_SOURCE to PKG_SOURCE_URL.
 PKG_SOURCE:=v$(BETTBOX_UPSTREAM_VERSION).tar.gz
 PKG_SOURCE_URL:=https://github.com/appshubcc/Bettbox/archive/refs/tags/
-PKG_HASH:=90350d5562fdb1d0bfc03e5be55e10a12888ed5e73c568ea23ded5256115cc20
+PKG_HASH:=be97ab818ba48be6552d430a3acb9a34055df5b6d3c5d2716e85971ba9243876
 PKG_BUILD_DIR:=$(BUILD_DIR)/Bettbox-$(BETTBOX_UPSTREAM_VERSION)
 
 PKG_BUILD_DEPENDS:=golang/host
@@ -121,6 +121,8 @@ define Package/bettbox/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/bettbox $(1)/etc/init.d/bettbox
 	$(INSTALL_BIN) ./files/etc/init.d/bettbox-dns $(1)/etc/init.d/bettbox-dns
+	$(INSTALL_BIN) ./files/etc/init.d/bettbox-home $(1)/etc/init.d/bettbox-home
+	$(INSTALL_BIN) ./files/etc/init.d/bettbox-sub $(1)/etc/init.d/bettbox-sub
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/bettbox $(1)/lib/upgrade/keep.d/bettbox
 
@@ -134,6 +136,7 @@ define Package/bettbox/install
 	$(INSTALL_DIR) $(1)/etc/bettbox/geo
 	$(INSTALL_DIR) $(1)/etc/bettbox/ui
 	$(INSTALL_DIR) $(1)/etc/bettbox/state
+	$(INSTALL_DIR) $(1)/etc/bettbox/homebound
 endef
 
 define Package/bettbox/postinst
@@ -148,6 +151,14 @@ define Package/bettbox/postinst
 		/usr/bin/bettbox apply 2>/dev/null || true
 		/etc/init.d/bettbox restart 2>/dev/null || true
 	fi
+	if [ "$$(uci -q get bettbox.home.enabled)" = "1" ]; then
+		/etc/init.d/bettbox-home enable 2>/dev/null || true
+		/etc/init.d/bettbox-home restart 2>/dev/null || true
+	fi
+	if [ "$$(uci -q get bettbox.sub.enabled)" = "1" ]; then
+		/etc/init.d/bettbox-sub enable 2>/dev/null || true
+		/etc/init.d/bettbox-sub restart 2>/dev/null || true
+	fi
 }
 exit 0
 endef
@@ -155,6 +166,10 @@ endef
 define Package/bettbox/prerm
 #!/bin/sh
 [ -n "$$IPKG_INSTROOT" ] || [ "$$PKG_UPGRADE" = 1 ] || [ "$$BETTBOX_SELF_UPDATE" = 1 ] || {
+	/etc/init.d/bettbox-sub stop 2>/dev/null || true
+	/usr/libexec/bettbox/sub-firewall.sh stop 2>/dev/null || true
+	/etc/init.d/bettbox-home stop 2>/dev/null || true
+	/usr/libexec/bettbox/home-firewall.sh stop 2>/dev/null || true
 	/usr/libexec/bettbox/dnsmasq.sh unregister || exit 1
 	/usr/libexec/bettbox/firewall.sh flush 2>/dev/null || true
 }

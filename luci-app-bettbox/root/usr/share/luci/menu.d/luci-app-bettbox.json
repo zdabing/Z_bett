@@ -40,7 +40,7 @@
 		}
 	},
 	"admin/services/bettbox/profiles": {
-		"title": "订阅",
+		"title": "配置",
 		"order": 4,
 		"action": {
 			"type": "view",
@@ -60,16 +60,14 @@
 		}
 	},
 	"admin/services/bettbox/toolbox": {
-		"title": "工具箱",
-		"order": 7,
+		"title": "诊断",
+		"order": 5,
 		"action": {
 			"type": "view",
 			"path": "bettbox/toolbox"
 		}
 	},
 	"admin/services/bettbox/logs": {
-		"title": "日志",
-		"order": 8,
 		"action": {
 			"type": "view",
 			"path": "bettbox/logs"
@@ -77,7 +75,7 @@
 	},
 	"admin/services/bettbox/settings": {
 		"title": "设置",
-		"order": 9,
+		"order": 6,
 		"action": {
 			"type": "view",
 			"path": "bettbox/settings"

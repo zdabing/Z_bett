@@ -269,7 +269,7 @@ return view.extend({
 		if (['default', 'delay', 'name'].indexOf(sortMode) < 0) sortMode = 'default';
 		var testURL = stored('test-url', uci.get('bettbox', 'config', 'test_url') || 'https://www.gstatic.com/generate_204');
 		if (!document.getElementById('bettbox-proxy-state-css'))
-			document.head.appendChild(E('link', { id: 'bettbox-proxy-state-css', rel: 'stylesheet', href: L.resource('bettbox/proxy-state.css') + '?v=20261123-1' }));
+			document.head.appendChild(E('link', { id: 'bettbox-proxy-state-css', rel: 'stylesheet', href: L.resource('bettbox/proxy-state.css') + '?v=20261202-2' }));
 		var host = E('div', { 'class': 'v4-groups', 'aria-live': 'off' });
 		var banner = E('div', { 'class': 'v4-connection-state', role: 'status', hidden: true });
 		var count = E('span', { 'class': 'v4-group-count' }, '—');
@@ -562,10 +562,12 @@ return view.extend({
 			collapseButton.setAttribute('aria-label', closed ? '全部展开' : '全部收起');
 			collapseButton.setAttribute('title', closed ? '全部展开' : '全部收起');
 			viewButton.replaceChildren(UI.icon(viewMode === 'cards' ? 'list' : 'grid'), E('span', {}, '切换视图'));
-			if (!snapshot) return;
+			if (!snapshot) { host.replaceChildren(UI.skeleton('cards')); return; }
 			if (!groups.length) {
-				host.replaceChildren(E('div', { 'class': 'v4-no-data' }, [UI.icon('info'), E('strong', {}, '暂无策略组'),
-					E('a', { 'class': 'btn', href: L.url('admin', 'services', 'bettbox', 'profiles') }, '管理订阅')])); return;
+				host.replaceChildren(UI.empty('暂无可用策略组', '当前订阅配置未包含任何代理策略组，请检查或更换订阅。', [
+					E('a', { 'class': 'btn primary', href: L.url('admin', 'services', 'bettbox', 'profiles') }, '管理订阅配置')
+				], 'route'));
+				return;
 			}
 			var cols = [E('div', { 'class': 'v4-group-column' }), E('div', { 'class': 'v4-group-column' })], matches = 0;
 			groups.forEach(function(group, index) {
@@ -573,7 +575,17 @@ return view.extend({
 				if (filter && !list.length && group.name.toLowerCase().indexOf(filter) < 0) return;
 				cols[columns.get(group.name) || 0].appendChild(groupCard(group, list, index)); matches++;
 			});
-			host.replaceChildren.apply(host, matches ? cols : [E('div', { 'class': 'v4-no-data' }, '没有匹配的策略组或节点')]);
+			if (matches) {
+				host.replaceChildren.apply(host, cols);
+			} else {
+				host.replaceChildren(UI.empty('没有匹配的策略组或节点', '未找到符合当前搜索关键字的策略组或节点名称。', [
+					UI.button('清除搜索', function() {
+						filter = ''; visibleCounts.clear();
+						var si = search.querySelector('input'); if (si) si.value = '';
+						draw();
+					}, 'primary', 'refresh')
+				], 'search'));
+			}
 		}
 		function toggleAll() {
 			var open = groups.every(function(group) { return !expanded.has(group.name); });

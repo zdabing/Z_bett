@@ -21,7 +21,7 @@ return view.extend({
 		var tabs = E('div', { 'class': 'chips bb-connection-tabs', 'aria-label': '连接状态' }), tabButtons = {};
 
 		if (!document.getElementById('bettbox-connections-css'))
-			document.head.appendChild(E('link', { id: 'bettbox-connections-css', rel: 'stylesheet', href: L.resource('bettbox/connections.css') + '?v=20261127-3' }));
+			document.head.appendChild(E('link', { id: 'bettbox-connections-css', rel: 'stylesheet', href: L.resource('bettbox/connections.css') + '?v=20261202-2' }));
 
 		function target(c) { var m = c.metadata || {}; return m.host || m.destinationIP || '—'; }
 		function endpoint(ip, port) {
@@ -150,9 +150,29 @@ return view.extend({
 			var pages = Math.max(1, Math.ceil(filtered.length / pageSize)); pageNo = Math.max(0, Math.min(pageNo, pages - 1));
 			var slice = filtered.slice(pageNo * pageSize, (pageNo + 1) * pageSize);
 			if (!slice.length) {
-				var title = state === 'loading' ? '正在读取连接…' : state === 'stopped' ? '代理服务已关闭' : state === 'unknown' && !data.length ? '暂时无法读取连接' :
-					filter || protocol ? '暂无符合条件的连接' : scope === 'closed' ? '暂无已关闭连接' : scope === 'all' ? '暂无连接' : '暂无活动连接';
-				list.replaceChildren(UI.empty(title));
+				if (state === 'loading') {
+					list.replaceChildren(UI.skeleton('rows'));
+				} else if (state === 'stopped') {
+					list.replaceChildren(UI.empty('代理服务已关闭', '开启核心服务后，此处将实时显示活动连接与历史会话。', [
+						UI.button('前往概览启动', function() { UI.navigate('overview', L.url('admin', 'services', 'bettbox', 'overview'), false); }, 'primary', 'power')
+					], 'power'));
+				} else if (state === 'unknown' && !data.length) {
+					list.replaceChildren(UI.empty('暂时无法读取连接', '请检查核心状态或点击刷新重试。', [
+						UI.button('重试', function() { return refresh(true); }, '', 'refresh')
+					], 'refresh'));
+				} else if (filter || protocol) {
+					list.replaceChildren(UI.empty('暂无符合条件的连接', '当前筛选条件未命中任何连接记录。', [
+						UI.button('清除筛选', function() {
+							filter = ''; protocol = ''; pageNo = 0;
+							var si = filters.querySelector('input[type="search"]'); if (si) si.value = '';
+							var ps = filters.querySelector('select'); if (ps) ps.value = '';
+							draw();
+						}, 'primary', 'refresh')
+					], 'search'));
+				} else {
+					var title = scope === 'closed' ? '暂无已关闭连接' : scope === 'all' ? '暂无连接' : '暂无活动连接';
+					list.replaceChildren(UI.empty(title, '当设备产生网络请求时，连接会在此自动刷新展示。', null, 'link'));
+				}
 			} else list.replaceChildren(E('section', { 'class': 'panel connection-table' }, E('table', { 'class': 'data-table' }, [
 				E('thead', {}, E('tr', {}, ['目标 / 协议', '来源设备', '链路 / 规则', '流量', '状态 / 速率或关闭时间', ''].map(function(h) { return E('th', {}, h); }))),
 				E('tbody', {}, slice.map(row))])), E('section', { 'class': 'panel connection-cards' }, slice.map(card)));

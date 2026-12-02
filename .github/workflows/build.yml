@@ -53,6 +53,8 @@ jobs:
           sh -n bettbox/files/usr/bin/bettbox
           sh -n bettbox/files/etc/init.d/bettbox
           sh -n bettbox/files/etc/init.d/bettbox-dns
+          sh -n bettbox/files/etc/init.d/bettbox-home
+          sh -n bettbox/files/etc/init.d/bettbox-sub
           for script in bettbox/files/usr/libexec/bettbox/*.sh; do sh -n "$script" || exit 1; done
       - name: Build and test bettbox-forge (C / QuickJS-NG)
         run: bash .github/scripts/test-forge.sh

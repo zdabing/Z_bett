@@ -1,9 +1,9 @@
 /* Scoped Toolbox diagnostics styles: every rule stays under .bb-app. */
 .bb-app .bb-tb-page{display:grid;gap:16px;min-width:0}
-.bb-app .bb-tb-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:6px;background:var(--subtle);border:1px solid var(--bb-line);border-radius:14px}
-.bb-app .bb-tb-tab{display:flex;align-items:center;gap:11px;min-width:0;min-height:56px;padding:10px 12px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--secondary);text-align:left;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.bb-app .bb-tb-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:6px;background:var(--subtle);border:1px solid var(--bb-line);border-radius:var(--bb-radius,12px)}
+.bb-app .bb-tb-tab{display:flex;align-items:center;gap:10px;min-width:0;min-height:52px;padding:9px 11px;border:1px solid transparent;border-radius:var(--bb-control-radius,8px);background:transparent;color:var(--secondary);text-align:left;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
 .bb-app .bb-tb-tab:hover{background:var(--surface);color:var(--ink)}
-.bb-app .bb-tb-tab.active{background:var(--surface-solid,var(--surface));border-color:color-mix(in srgb,var(--bb-accent) 42%,var(--bb-line));color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,0.06)}
+.bb-app .bb-tb-tab.active{background:var(--surface-solid,var(--surface));border-color:color-mix(in srgb,var(--bb-accent) 42%,var(--bb-line));color:var(--ink);box-shadow:0 1px 3px rgba(11,28,48,0.06)}
 .bb-app .bb-tb-tab-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
 .bb-app .bb-tb-tab-copy strong{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bb-app .bb-tb-tab-copy small{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -117,8 +117,13 @@
 @media(max-width:1199px){
 	.bb-app .bb-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+@media(max-width:959px){
+	.bb-app .bb-tb-tabs{display:flex;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+	.bb-app .bb-tb-tabs::-webkit-scrollbar{display:none}
+	.bb-app .bb-tb-tab{flex:0 0 auto;min-width:160px}
+}
 @media(max-width:767px){
-	.bb-app .bb-tb-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+	.bb-app .bb-tb-tab{min-width:auto}
 	.bb-app .bb-trace-cards{grid-template-columns:minmax(0,1fr)}
 	.bb-app .bb-traffic-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 	.bb-app .bb-series-row{grid-template-columns:minmax(0,1fr)}

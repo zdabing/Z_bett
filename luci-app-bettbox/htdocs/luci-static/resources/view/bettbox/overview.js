@@ -107,7 +107,7 @@ return view.extend({
 			});
 		});
 		var modes=E('div',{'class':'segmented','aria-label':'运行模式'});
-		[['rule','规则'],['global','全局'],['direct','直连']].forEach(function(m){var b=E('button',{type:'button','class':st.mode===m[0]?'active':'','aria-pressed':String(st.mode===m[0])},m[1]);b.addEventListener('click',function(){if(m[0]===st.mode)return;var old=st.mode,coreChanged=false;Array.from(modes.children).forEach(function(x){x.disabled=true;});(st.running?Core.patch('/configs',{mode:m[0]}).then(function(){coreChanged=true;}):Promise.resolve()).then(function(){uci.set('bettbox','config','mode',m[0]);return uci.save();}).then(function(){return commit('bettbox');}).then(function(res){if(res&&res.error)throw new Error('模式保存失败');return refreshStatus();}).catch(function(err){if(coreChanged)Core.patch('/configs',{mode:old}).catch(function(){});uci.set('bettbox','config','mode',old);UI.error(err);return uci.save().catch(function(){}).then(function(){return refreshStatus().catch(function(){paintService();});});}).finally(function(){Array.from(modes.children).forEach(function(x){x.disabled=false;});paintService();});});b.dataset.mode=m[0];modes.appendChild(b);});
+		[['rule','规则'],['global','全局'],['direct','直连']].forEach(function(m){var b=E('button',{type:'button','class':st.mode===m[0]?'active':'','aria-pressed':String(st.mode===m[0])},m[1]);b.addEventListener('click',function(){if(m[0]===st.mode)return;var old=st.mode,coreChanged=false;Array.from(modes.children).forEach(function(x){x.disabled=true;});(st.running?Core.patch('/configs',{mode:m[0]}).then(function(){coreChanged=true;if(uci.get('bettbox','config','close_connections')!=='0'&&typeof Core.del==='function')Core.del('/connections').catch(function(){});}):Promise.resolve()).then(function(){uci.set('bettbox','config','mode',m[0]);return uci.save();}).then(function(){return commit('bettbox');}).then(function(res){if(res&&res.error)throw new Error('模式保存失败');return refreshStatus();}).catch(function(err){if(coreChanged)Core.patch('/configs',{mode:old}).catch(function(){});uci.set('bettbox','config','mode',old);UI.error(err);return uci.save().catch(function(){}).then(function(){return refreshStatus().catch(function(){paintService();});});}).finally(function(){Array.from(modes.children).forEach(function(x){x.disabled=false;});paintService();});});b.dataset.mode=m[0];modes.appendChild(b);});
 		var stats = {}, lines = {}, samples = [];
 		var metrics = E('section', {'class':'panel metric-grid overview-metrics'}, [
 			['down','下行速度','blue'], ['up','上行速度','orange'], ['link','活动连接','purple'], ['chip','内核内存','green']
@@ -269,6 +269,23 @@ return view.extend({
 		var refreshBtn=UI.button('刷新',refresh,'small','refresh');
 		var serviceIcon=E('div',{'class':'service-icon bb-icon-badge '+(st.running?'bb-tint-green':'bb-tint-orange')},UI.icon('power'));
 		var service=E('section',{'class':'panel service'},[E('div',{'class':'service-main'},[serviceIcon,E('div',{},[E('div',{'class':'service-title'},[serviceTitle,stateTag]),meta])]),E('div',{'class':'service-actions'},[modes,E('div',{'class':'service-toggle'},[document.createTextNode('启动服务'),serviceSwitch]),refreshBtn])]);
-		var root=UI.page('overview','概览',[],[service,metrics,note,E('div',{'class':'net-grid overview-network'},[trafficPanel,networkPanel,lanPanel]),connectivity]);UI.poll(root,refresh,2);checkExits();refresh();return root;
+		var onboardBanner=profiles.length?document.createTextNode(''):UI.onboarding('快速开始使用 Bettbox','三步完成 OpenWrt 透明代理与分流部署',[
+			{num:1,title:'导入订阅或节点',desc:'支持 Clash/Mihomo 订阅链接、本地 YAML 或自建节点库。',state:'active',action:UI.button('前往配置订阅',function(){UI.navigate('profiles',L.url('admin','services','bettbox','profiles'),false);},'primary small','plus')},
+			{num:2,title:'确认透明代理模式',desc:'默认 TUN 混合栈开箱即用，可在设置调整网口与 DNS。',state:'pending',action:UI.button('查看代理设置',function(){UI.navigate('settings',L.url('admin','services','bettbox','settings')+'?category=network',false);},'small','settings')},
+			{num:3,title:'启动核心服务',desc:'打开上方开关后即可自动接管局域网分流与测速。',state:st.running?'done':'pending'}
+		]);
+		var recoveryBanner=E('div',{'class':'bb-recovery-banner',role:'status',hidden:!(profiles.length&&!st.running)},[
+			E('div',{'class':'bb-recovery-copy'},[UI.tag('核心未运行','warning'),E('span',{},'当前已配置订阅，但代理核心未启动。可一键启动或前往诊断查看日志。')]),
+			E('div',{'class':'button-row'},[
+				UI.button('立即启动',function(){serviceSwitch.click();},'primary small','power'),
+				UI.button('查看日志',function(){UI.navigate('toolbox',L.url('admin','services','bettbox','toolbox')+'?tool=logs',false);},'small','list')
+			])
+		]);
+		var origPaintService=paintService;
+		paintService=function(){
+			origPaintService();
+			recoveryBanner.hidden=!(profiles.length&&!st.running);
+		};
+		var root=UI.page('overview','概览',[],[service,onboardBanner,recoveryBanner,metrics,note,E('div',{'class':'net-grid overview-network'},[trafficPanel,networkPanel,lanPanel]),connectivity]);UI.poll(root,refresh,2);checkExits();refresh();return root;
 	},handleSaveApply:null,handleSave:null,handleReset:null
 });

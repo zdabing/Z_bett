@@ -1,2 +1,3 @@
 /etc/bettbox/state/dns-forward.json
 /etc/bettbox/nodes.json
+/etc/bettbox/homebound

@@ -722,6 +722,164 @@ return {
 					return { ok: false, error: '无效的前置代理名称' };
 				return create_job('node-test', dialer != null ? [id, dialer] : [id]);
 			}
+		},
+		home_info: {
+			call: function() {
+				let res = run_result('ucode /usr/libexec/bettbox/home.uc status');
+				try {
+					let parsed = json(res.text);
+					if (type(parsed) == 'object') return parsed;
+				} catch (e) {}
+				return { ok: false, error: trim(res.text) || '无法读取内网回家状态' };
+			}
+		},
+		home_save: {
+			args: { config_json: '' },
+			call: function(request) {
+				let payload = request.args.config_json;
+				if (type(payload) != 'string' || !length(trim(payload)) || length(payload) > 32768)
+					return { ok: false, error: '配置大小无效' };
+				let obj = null;
+				try { obj = json(payload); } catch (e) { obj = null; }
+				if (type(obj) != 'object')
+					return { ok: false, error: '无效的配置格式' };
+				let dir = trim(run('umask 077; mktemp -d /tmp/bettbox-home.XXXXXX'));
+				if (!match(dir, /^\/tmp\/bettbox-home\.[A-Za-z0-9]+$/))
+					return { ok: false, error: '无法创建配置工作区' };
+				let res = { ok: false, text: '无法写入配置文件' };
+				if (writefile(dir + '/config.json', payload) != null)
+					res = run_result('ucode /usr/libexec/bettbox/home.uc save ' + shellquote(dir + '/config.json'));
+				unlink(dir + '/config.json');
+				system('rmdir ' + shellquote(dir));
+				try {
+					let parsed = json(res.text);
+					if (type(parsed) == 'object') return parsed;
+				} catch (e) {}
+				return { ok: false, error: trim(res.text) || '保存内网回家配置失败' };
+			}
+		},
+		home_action: {
+			args: { action: '' },
+			call: function(request) {
+				let action = request.args.action ?? '';
+				if (!(action in ['start', 'stop', 'restart']))
+					return { ok: false, error: '无效的服务操作' };
+				let res = run_result('ucode /usr/libexec/bettbox/home.uc action ' + shellquote(action));
+				try {
+					let parsed = json(res.text);
+					if (type(parsed) == 'object') return parsed;
+				} catch (e) {}
+				return { ok: false, error: trim(res.text) || '操作失败' };
+			}
+		},
+		home_gen_cert: {
+			args: { host: '' },
+			call: function(request) {
+				let host = trim('' + (request.args.host ?? ''));
+				if (length(host) > 253 || (length(host) && !match(host, /^[A-Za-z0-9._:\[\]-]+$/)))
+					return { ok: false, error: '证书域名或 IP 格式无效' };
+				let cmd = 'ucode /usr/libexec/bettbox/home.uc gen-cert' + (length(host) ? (' ' + shellquote(host)) : '');
+				let res = run_result(cmd);
+				let cert = null;
+				try { cert = json(res.text); } catch (e) { cert = null; }
+				if (type(cert) != 'object' || cert.ok != true)
+					return { ok: false, error: cert?.error || trim(res.text) || '生成证书失败' };
+				let ctx = cursor();
+				if (ctx.get('bettbox', 'home', 'enabled') == '1' && (ctx.get('bettbox', 'home', 'cert_mode') ?? 'self_signed') == 'self_signed')
+					run_result('/etc/init.d/bettbox-home restart >/dev/null 2>&1');
+				let st = run_result('ucode /usr/libexec/bettbox/home.uc status');
+				try {
+					let parsed = json(st.text);
+					if (type(parsed) == 'object') {
+						parsed.generated_cert = cert;
+						return parsed;
+					}
+				} catch (e) {}
+				return { ok: true, cert: cert };
+			}
+		},
+		home_save_cert: {
+			args: { cert_pem: '', key_pem: '' },
+			call: function(request) {
+				let cert_pem = request.args.cert_pem ?? '', key_pem = request.args.key_pem ?? '';
+				if (type(cert_pem) != 'string' || type(key_pem) != 'string' || !length(trim(cert_pem)) || !length(trim(key_pem)) ||
+					length(cert_pem) > 65536 || length(key_pem) > 65536 || index(cert_pem, 'BEGIN') < 0 || index(key_pem, 'BEGIN') < 0)
+					return { ok: false, error: '证书或私钥 PEM 内容无效' };
+				let dir = trim(run('umask 077; mktemp -d /tmp/bettbox-home-cert.XXXXXX'));
+				if (!match(dir, /^\/tmp\/bettbox-home-cert\.[A-Za-z0-9]+$/))
+					return { ok: false, error: '无法创建证书校验工作区' };
+				let res = { ok: false, text: '无法写入临时证书' };
+				if (writefile(dir + '/cert.pem', cert_pem) != null && writefile(dir + '/key.pem', key_pem) != null)
+					res = run_result('ucode /usr/libexec/bettbox/home.uc save-cert ' + shellquote(dir + '/cert.pem') + ' ' + shellquote(dir + '/key.pem'));
+				unlink(dir + '/cert.pem');
+				unlink(dir + '/key.pem');
+				system('rmdir ' + shellquote(dir));
+				let cert = null;
+				try { cert = json(res.text); } catch (e) { cert = null; }
+				if (type(cert) != 'object' || cert.ok != true)
+					return { ok: false, error: cert?.error || trim(res.text) || '保存证书失败' };
+				let ctx = cursor();
+				if (ctx.get('bettbox', 'home', 'enabled') == '1' && ctx.get('bettbox', 'home', 'cert_mode') == 'upload')
+					run_result('/etc/init.d/bettbox-home restart >/dev/null 2>&1');
+				let st = run_result('ucode /usr/libexec/bettbox/home.uc status');
+				try {
+					let parsed = json(st.text);
+					if (type(parsed) == 'object') {
+						parsed.saved_cert = cert;
+						return parsed;
+					}
+				} catch (e) {}
+				return { ok: true, cert: cert };
+			}
+		},
+		sub_info: {
+			call: function() {
+				let res = run_result('sh /usr/libexec/bettbox/sub-export.sh status');
+				try {
+					let parsed = json(res.text);
+					if (type(parsed) == 'object') return parsed;
+				} catch (e) {}
+				return { ok: false, error: trim(res.text) || '无法读取订阅分发状态' };
+			}
+		},
+		sub_save: {
+			args: { config_json: '' },
+			call: function(request) {
+				let payload = request.args.config_json;
+				if (type(payload) != 'string' || !length(trim(payload)) || length(payload) > 16384)
+					return { ok: false, error: '配置大小无效' };
+				let obj = null;
+				try { obj = json(payload); } catch (e) { obj = null; }
+				if (type(obj) != 'object')
+					return { ok: false, error: '无效的配置格式' };
+				let dir = trim(run('umask 077; mktemp -d /tmp/bettbox-sub.XXXXXX'));
+				if (!match(dir, /^\/tmp\/bettbox-sub\.[A-Za-z0-9]+$/))
+					return { ok: false, error: '无法创建配置工作区' };
+				let res = { ok: false, text: '无法写入配置文件' };
+				if (writefile(dir + '/config.json', payload) != null)
+					res = run_result('sh /usr/libexec/bettbox/sub-export.sh save ' + shellquote(dir + '/config.json'));
+				unlink(dir + '/config.json');
+				system('rmdir ' + shellquote(dir));
+				try {
+					let parsed = json(res.text);
+					if (type(parsed) == 'object') return parsed;
+				} catch (e) {}
+				return { ok: false, error: trim(res.text) || '保存订阅分发配置失败' };
+			}
+		},
+		sub_action: {
+			args: { action: '' },
+			call: function(request) {
+				let action = request.args.action ?? '';
+				if (!(action in ['start', 'stop', 'restart', 'rebuild', 'regen_token']))
+					return { ok: false, error: '无效的服务操作' };
+				let res = run_result('sh /usr/libexec/bettbox/sub-export.sh action ' + shellquote(action));
+				try {
+					let parsed = json(res.text);
+					if (type(parsed) == 'object') return parsed;
+				} catch (e) {}
+				return { ok: false, error: trim(res.text) || '操作失败' };
+			}
 		}
 	}
 };
