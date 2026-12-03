@@ -1,6 +1,10 @@
 name: Build OpenWrt 25 packages
 
-# 仅手动触发（Actions 页面点 Run workflow）。
+# 手动触发（Run workflow）或推送专用触发标签 `build/**` 时运行（普通 main 提交不触发）：
+# - build/vX.Y.Z           -> 编译 aarch64_generic 并发布 vX.Y.Z Release
+# - build/all/vX.Y.Z       -> 编译全架构并发布 vX.Y.Z Release
+# - build/<target>/vX.Y.Z  -> 编译指定架构并发布 vX.Y.Z Release
+# - build/test-*           -> 仅编译 aarch64_generic 工件，不发布 Release
 on:
   workflow_dispatch:
     inputs:
@@ -25,6 +29,9 @@ on:
         description: Optional previous run ID; reuse verified APK payloads only when product sources and build definitions match
         type: string
         required: false
+  push:
+    tags:
+      - 'build/**'
 
 permissions:
   contents: read
@@ -34,19 +41,87 @@ jobs:
   rust-check:
     name: Source checks
     runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.resolve.outputs.publish }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      build_target: ${{ steps.resolve.outputs.build_target }}
+      reuse_run: ${{ steps.resolve.outputs.reuse_run }}
+      trigger_tag: ${{ steps.resolve.outputs.trigger_tag }}
+      targets_json: ${{ steps.resolve.outputs.targets_json }}
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve build parameters
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_BUILD_TARGET: ${{ inputs.build_target }}
+          INPUT_REUSE_RUN: ${{ inputs.reuse_run }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          event = os.environ.get('EVENT_NAME', '')
+          ref_name = os.environ.get('GITHUB_REF_NAME', '').strip()
+          valid_targets = ('all', 'x86_64', 'aarch64_generic', 'aarch64_cortex-a53')
+          tag_re = re.compile(r'v\d+\.\d+\.\d+(?:-r\d+)?')
+
+          publish = 'false'
+          release_tag = ''
+          build_target = 'aarch64_generic'
+          reuse_run = ''
+          trigger_tag = ''
+
+          if event == 'push' and ref_name.startswith('build/'):
+              trigger_tag = ref_name
+              parts = [p for p in ref_name[len('build/'):].split('/') if p]
+              if len(parts) == 1:
+                  if tag_re.fullmatch(parts[0]):
+                      publish = 'true'
+                      release_tag = parts[0]
+                  elif parts[0] in valid_targets:
+                      build_target = parts[0]
+              elif len(parts) == 2 and parts[0] in valid_targets:
+                  build_target = parts[0]
+                  if tag_re.fullmatch(parts[1]):
+                      publish = 'true'
+                      release_tag = parts[1]
+              else:
+                  raise SystemExit(f'Unsupported build trigger tag: {ref_name}')
+          else:
+              publish = 'true' if os.environ.get('INPUT_PUBLISH') == 'true' else 'false'
+              release_tag = os.environ.get('INPUT_RELEASE_TAG', '').strip()
+              build_target = os.environ.get('INPUT_BUILD_TARGET', '').strip() or 'aarch64_generic'
+              reuse_run = os.environ.get('INPUT_REUSE_RUN', '').strip()
+              if build_target not in valid_targets:
+                  raise SystemExit(f'Unsupported build_target: {build_target}')
+
+          targets_json = '["x86_64","aarch64_generic","aarch64_cortex-a53"]' if build_target == 'all' else json.dumps([build_target])
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              for k, v in (
+                  ('publish', publish),
+                  ('release_tag', release_tag),
+                  ('build_target', build_target),
+                  ('reuse_run', reuse_run),
+                  ('trigger_tag', trigger_tag),
+                  ('targets_json', targets_json),
+              ):
+                  fh.write(f'{k}={v}\n')
+          print(f'resolved: target={build_target} publish={publish} tag={release_tag or "-"} trigger={trigger_tag or "-"}')
+          PY
       - name: Verify reusable build provenance
-        if: inputs.reuse_run != ''
+        if: steps.resolve.outputs.reuse_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          REUSE_RUN: ${{ inputs.reuse_run }}
-          BUILD_TARGET: ${{ inputs.build_target }}
+          REUSE_RUN: ${{ steps.resolve.outputs.reuse_run }}
+          BUILD_TARGET: ${{ steps.resolve.outputs.build_target }}
         run: python3 .github/scripts/release.py provenance --run-id "$REUSE_RUN" --target "$BUILD_TARGET"
       - name: Validate requested release tag
-        if: inputs.publish
+        if: steps.resolve.outputs.publish == 'true'
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
         run: python3 .github/scripts/release.py validate-tag "$RELEASE_TAG"
       - name: Check router shell syntax
         run: |
@@ -66,7 +141,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.build_target == 'all' && '["x86_64","aarch64_generic","aarch64_cortex-a53"]' || format('["{0}"]', inputs.build_target)) }}
+        target: ${{ fromJSON(needs.rust-check.outputs.targets_json) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,7 +189,7 @@ jobs:
           echo "SDKDIR=$SDKDIR" >> "$GITHUB_ENV"
 
       - name: Register feed and install
-        if: inputs.reuse_run == ''
+        if: needs.rust-check.outputs.reuse_run == ''
         working-directory: ${{ env.SDKDIR }}
         run: |
           # Creating feeds.conf with only our feed disables the SDK defaults.
@@ -125,7 +200,7 @@ jobs:
           ./scripts/feeds install -a
 
       - name: Configure
-        if: inputs.reuse_run == ''
+        if: needs.rust-check.outputs.reuse_run == ''
         working-directory: ${{ env.SDKDIR }}
         run: |
           make defconfig
@@ -134,12 +209,12 @@ jobs:
           make defconfig
 
       - name: Build native ucode validator
-        if: inputs.reuse_run == ''
+        if: needs.rust-check.outputs.reuse_run == ''
         working-directory: ${{ env.SDKDIR }}
         run: make package/ucode/host/compile V=s -j2
 
       - name: Validate router ucode syntax
-        if: inputs.reuse_run == ''
+        if: needs.rust-check.outputs.reuse_run == ''
         working-directory: ${{ env.SDKDIR }}
         run: |
           mkdir -p ucode-checks
@@ -160,14 +235,14 @@ jobs:
           done
 
       - name: Build packages
-        if: inputs.reuse_run == ''
+        if: needs.rust-check.outputs.reuse_run == ''
         working-directory: ${{ env.SDKDIR }}
         run: |
           make package/bettbox/compile V=s -j2 || exit 1
           make package/luci-app-bettbox/compile V=s -j2 || exit 1
 
       - name: Collect artifacts
-        if: inputs.reuse_run == ''
+        if: needs.rust-check.outputs.reuse_run == ''
         working-directory: ${{ env.SDKDIR }}
         run: |
           mkdir -p out
@@ -175,16 +250,16 @@ jobs:
           ls -la out/
 
       - name: Restore matching APK payloads
-        if: inputs.reuse_run != ''
+        if: needs.rust-check.outputs.reuse_run != ''
         uses: actions/download-artifact@v4
         with:
           name: built-apks-${{ matrix.target }}
-          run-id: ${{ inputs.reuse_run }}
+          run-id: ${{ needs.rust-check.outputs.reuse_run }}
           github-token: ${{ github.token }}
           path: reused-apks
 
       - name: Repackage and verify unchanged payloads
-        if: inputs.reuse_run != ''
+        if: needs.rust-check.outputs.reuse_run != ''
         working-directory: ${{ env.SDKDIR }}
         env:
           PACKAGE_TARGET: ${{ matrix.target }}
@@ -216,7 +291,7 @@ jobs:
 
   release:
     name: Publish verified APK update feed
-    if: inputs.publish
+    if: needs.rust-check.outputs.publish == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -229,14 +304,34 @@ jobs:
           path: artifacts
       - name: Assemble matching architecture releases
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          BUILD_TARGET: ${{ inputs.build_target }}
+          RELEASE_TAG: ${{ needs.rust-check.outputs.release_tag }}
+          BUILD_TARGET: ${{ needs.rust-check.outputs.build_target }}
         run: python3 .github/scripts/release.py assemble --tag "$RELEASE_TAG" --target "$BUILD_TARGET" --input artifacts --output release-assets
       - name: Publish after GitHub checksum verification
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          BUILD_TARGET: ${{ inputs.build_target }}
+          RELEASE_TAG: ${{ needs.rust-check.outputs.release_tag }}
+          BUILD_TARGET: ${{ needs.rust-check.outputs.build_target }}
           RELEASE_COMMIT: ${{ github.sha }}
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: python3 .github/scripts/release.py publish --tag "$RELEASE_TAG" --target "$BUILD_TARGET" --commit "$RELEASE_COMMIT" --repository "$RELEASE_REPOSITORY" --input release-assets
+
+  cleanup-trigger-tag:
+    name: Remove temporary build trigger tag
+    needs: [rust-check, build, release]
+    if: always() && needs.rust-check.outputs.trigger_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete build/* trigger tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_TAG: ${{ needs.rust-check.outputs.trigger_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          case "$TRIGGER_TAG" in
+            build/*)
+              gh api --method DELETE "repos/${REPO}/git/refs/tags/${TRIGGER_TAG}" || true
+              ;;
+          esac
