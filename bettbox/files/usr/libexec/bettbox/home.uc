@@ -326,7 +326,7 @@ function plain_safe(s) {
 		if (index(" \t:#{}[],&*!|>'\"%@`?", substr(s, i, 1)) >= 0)
 			return false;
 	}
-	if (substr(s, 0, 1) == '-' || substr(s, 0, 1) == '?')
+	if (substr(s, 0, 1) == '-' || substr(s, 0, 1) == '?' || substr(s, 0, 1) == '+')
 		return false;
 	let lower = lc(s);
 	if (lower in ['true', 'false', 'yes', 'no', 'on', 'off', 'null', '~', 'nan'])
@@ -612,7 +612,7 @@ function build_runtime_model(cfg, net, cidrs) {
 	let rules = [];
 	for (let c in cidrs) {
 		let rtype = c.kind == 'ipv6' ? 'IP-CIDR6' : 'IP-CIDR';
-		push(rules, sprintf('%s,%s,DIRECT,no-resolve', rtype, c.cidr));
+		push(rules, sprintf('%s,%s,DIRECT', rtype, c.cidr));
 	}
 
 	let doc = {
@@ -626,7 +626,19 @@ function build_runtime_model(cfg, net, cidrs) {
 		'redir-port': 0,
 		'tproxy-port': 0,
 		'external-controller': '',
-		dns: { enable: false },
+		dns: {
+			enable: true,
+			ipv6: use_v6,
+			'enhanced-mode': 'normal',
+			'use-hosts': true,
+			'use-system-hosts': true,
+			nameserver: ['223.5.5.5', '119.29.29.29'],
+			'nameserver-policy': {
+				'+.lan': 'system',
+				'+.local': 'system',
+				'+.home.arpa': 'system'
+			}
+		},
 		profile: { 'store-selected': false, 'store-fake-ip': false },
 		listeners: [listener]
 	};

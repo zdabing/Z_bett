@@ -19,7 +19,9 @@ if (type(base) != 'object')
 let out_yaml = argv[1];
 let out_meta = argv[2];
 let sid = argv[3];
-let keep_markers = (length(argv) > 4 && argv[4] == 'keep-markers');
+let extra_flags = slice(argv, 4);
+let keep_markers = ('keep-markers' in extra_flags);
+let per_profile = ('per-profile' in extra_flags);
 
 let ctx = cursor();
 let uci = (section, option) => ctx.get('bettbox', section, option);
@@ -436,7 +438,7 @@ if (interval_hours < 1) interval_hours = 1;
 
 let sub_name = trim(uci('sub', 'sub_name') ?? '');
 let profile_label = trim(uci(sid, 'label') ?? '') || sid;
-let filename = length(sub_name) ? sub_name : profile_label;
+let filename = (!per_profile && length(sub_name)) ? sub_name : profile_label;
 
 let meta = {
 	token: uci('sub', 'token') ?? '',

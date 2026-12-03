@@ -28,6 +28,12 @@ function fmtDate(ts) {
 	return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
+function fmtUsageSummary(obj) {
+	var used = (obj.upload || 0) + (obj.download || 0);
+	var usageText = obj.total > 0 ? (UI.bytes(used) + ' / ' + UI.bytes(obj.total)) : (used > 0 ? ('已用 ' + UI.bytes(used)) : '无流量统计');
+	return usageText + ' · 到期：' + fmtDate(obj.expire);
+}
+
 function copyText(text, label) {
 	var val = String(text || '');
 	if (!val) {
@@ -167,6 +173,15 @@ function buildPanel(initialState, opts) {
 		])
 	]);
 
+	var profileListEl = E('div', { 'class': 'bb-sub-profile-list' });
+	var profileSectionEl = E('div', { 'class': 'bb-sub-profile-section', hidden: true }, [
+		E('div', { 'class': 'bb-sub-profile-head' }, [
+			E('strong', {}, '按订阅分别拉取（独立流量头）'),
+			E('span', { 'class': 'small muted' }, '每个订阅独立下发自身的流量与到期时间')
+		]),
+		profileListEl
+	]);
+
 	var linksPanel = UI.panel('客户端拉取地址', 'globe', [
 		E('div', { 'class': 'hub-form-grid' }, [
 			E('div', { 'class': 'hub-field wide' }, [
@@ -176,8 +191,9 @@ function buildPanel(initialState, opts) {
 			pubFieldRow,
 			pubHint
 		]),
+		profileSectionEl,
 		E('div', { 'class': 'bb-sub-links-foot' }, [
-			E('span', { 'class': 'small muted' }, '自动透传 Subscription-Userinfo 流量与到期头；URL 后追加 ?refresh=1 可触发立即重生成（15 秒限流）。'),
+			E('span', { 'class': 'small muted' }, '自动透传 Subscription-Userinfo 流量与到期头；支持 /sub/<Token>/<订阅ID> 或 ?profile=<订阅ID> 分别拉取，追加 ?refresh=1 可强制刷新（15 秒限流）。'),
 			regenTokenBtn
 		]),
 		nginxFold
@@ -266,6 +282,49 @@ function buildPanel(initialState, opts) {
 		homeDisabledWarn.hidden = !(includeHomeSwitch.checked && !state.home_enabled);
 	}
 
+	function renderProfileLinks(profiles) {
+		var list = Array.isArray(profiles) ? profiles : [];
+		profileSectionEl.hidden = list.length === 0;
+		if (!list.length) {
+			profileListEl.replaceChildren();
+			return;
+		}
+		var rows = list.map(function(item) {
+			var title = item.label || item.id;
+			var tags = [];
+			if (item.is_merged) tags.push(UI.tag('合并', 'neutral'));
+			if (item.active) tags.push(UI.tag('当前选用', ''));
+			var primaryUrl = item.public_url || item.lan_url || '';
+			var btns = [];
+			if (item.public_url) {
+				var copyPub = UI.button('复制公网', function() { copyText(item.public_url, title + ' 公网链接'); }, 'primary', 'copy');
+				var copyLan = UI.button('复制内网', function() { copyText(item.lan_url, title + ' 内网链接'); }, '', 'copy');
+				copyLan.disabled = !item.lan_url;
+				btns.push(copyPub, copyLan);
+			} else {
+				var onlyLan = UI.button('复制内网', function() { copyText(item.lan_url, title + ' 内网链接'); }, 'primary', 'copy');
+				onlyLan.disabled = !item.lan_url;
+				btns.push(onlyLan);
+			}
+			var qrBtn = UI.button('二维码', function() { showQrModal(title + ' 订阅二维码', primaryUrl); }, '', 'grid');
+			qrBtn.disabled = !primaryUrl;
+			btns.push(qrBtn);
+
+			return E('div', { 'class': 'bb-sub-profile-row' }, [
+				E('div', { 'class': 'bb-sub-profile-info' }, [
+					E('div', { 'class': 'bb-sub-profile-title' }, [
+						E('strong', {}, title),
+						E('span', { 'class': 'small muted mono' }, item.id)
+					].concat(tags)),
+					E('div', { 'class': 'small muted' }, fmtUsageSummary(item)),
+					E('div', { 'class': 'bb-sub-profile-url mono', title: primaryUrl }, primaryUrl || '请先生成订阅 Token')
+				]),
+				E('div', { 'class': 'button-row bb-sub-profile-actions' }, btns)
+			]);
+		});
+		profileListEl.replaceChildren.apply(profileListEl, rows);
+	}
+
 	function rebuildProfileOptions(profiles, currentVal) {
 		var list = Array.isArray(profiles) ? profiles : [];
 		profileSel.replaceChildren(E('option', { value: '' }, '跟随当前选用订阅'));
@@ -352,10 +411,8 @@ function buildPanel(initialState, opts) {
 		);
 
 		if (meta) {
-			var used = (meta.upload || 0) + (meta.download || 0);
-			var usageText = meta.total > 0 ? (UI.bytes(used) + ' / ' + UI.bytes(meta.total)) : (used > 0 ? ('已用 ' + UI.bytes(used)) : '无流量统计');
 			var homeBadge = meta.home_injected ? '已注入回家节点' : (meta.include_home ? '回家节点未就绪（未开启回家服务）' : '未启用注入回家节点');
-			trafficNote.textContent = '客户端流量头（Subscription-Userinfo）：' + usageText + ' · 到期：' + fmtDate(meta.expire) + ' · ' + homeBadge;
+			trafficNote.textContent = '客户端流量头（Subscription-Userinfo）：' + fmtUsageSummary(meta) + ' · ' + homeBadge;
 		} else {
 			trafficNote.textContent = '尚未生成客户端配置快照；开启服务或点击「立即重新生成」后即可通过 /sub 拉取。';
 		}
@@ -377,6 +434,7 @@ function buildPanel(initialState, opts) {
 			pubHint.textContent = '如需在外网不经回家直接通过域名更新订阅，请通过 Nginx / Lucky 反代并在下方填入「公网 / 反代访问前缀」。';
 		}
 
+		renderProfileLinks(state.profiles);
 		nginxPre.textContent = state.nginx_snippet || '';
 		markDirty();
 	}

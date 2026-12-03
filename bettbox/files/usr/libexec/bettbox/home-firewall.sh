@@ -21,7 +21,7 @@ remove_rules() {
 	wan_input_chain || return 0
 	local handles handle
 	handles=$(nft -a list chain inet fw4 input_wan 2>/dev/null |
-		awk '(/comment "bettbox:home"/ || /comment "!fw4: bettbox-home"/) && $(NF-1) == "handle" { print $NF }')
+		awk '(/comment "bettbox:home"/ || /comment "!fw4: bettbox-home"/ || /comment "!fw4: ubus:bettbox-home\[/) && $(NF-1) == "handle" { print $NF }')
 	for handle in $handles; do
 		case "$handle" in ''|*[!0-9]*) continue ;; esac
 		nft delete rule inet fw4 input_wan handle "$handle" 2>/dev/null || return 1
@@ -75,7 +75,7 @@ status_rules() {
 		printf 'inactive\n'
 		return 0
 	fi
-	if nft -a list chain inet fw4 input_wan 2>/dev/null | grep -Eq 'comment "(bettbox:home|!fw4: bettbox-home)"'; then
+	if nft -a list chain inet fw4 input_wan 2>/dev/null | grep -Eq 'comment "(bettbox:home|!fw4: bettbox-home|!fw4: ubus:bettbox-home\[[^"]*)"'; then
 		printf 'active\n'
 	else
 		printf 'inactive\n'

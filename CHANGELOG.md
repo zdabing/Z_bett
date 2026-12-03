@@ -1,5 +1,13 @@
 # 更新日志
 
+## v2026.12.03 · 2026-12-03
+
+面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r19` 和 `luci-app-bettbox 1.20.3-r2`。
+
+- **订阅分发（`/sub`）支持按订阅分别拉取与独立流量头**：扩展 `sub_server.go`、`sub-export.sh`、`sub-render.uc` 与 `sub.uc`，在保留默认 `/sub/<Token>` 兼容的基础上新增 `/sub/<Token>/<订阅ID>` 与 `/sub?token=<Token>&profile=<订阅ID>` 按需缓存渲染（支持各自独立 `Subscription-Userinfo` 流量/到期头与独立订阅文件名，HTTP 写超时放宽至 90s）；LuCI「订阅分发」页新增「按订阅分别拉取」列表，展示每条订阅的流量概览与专属复制/二维码按钮。
+- **修复内网回家服务端拒绝内网域名（如 `*.lan.ug.link`）的问题**：更新 `home.uc` 服务端渲染模板，移除服务端 `IP-CIDR`/`IP-CIDR6` 规则的 `,no-resolve` 并启用无监听端口的内部 DNS（`223.5.5.5`/`119.29.29.29`，本地域名走 `system`），使客户端嗅探或反查出的内网域名也能正确解析并放行（公网域名仍由 `MATCH,REJECT` 拦截）。
+- **修复 `fw4` 入站放行状态误报**：更新 `home-firewall.sh` 与 `sub-firewall.sh`，补充匹配 OpenWrt 25.12 `fw4` 自动生成的 `!fw4: ubus:bettbox-home[...]` / `!fw4: ubus:bettbox-sub[...]` 注释格式，确保 LuCI 状态标签与清理逻辑准确。
+
 ## v2026.12.02 · 2026-12-02
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r18` 和 `luci-app-bettbox 1.20.3-r1`。

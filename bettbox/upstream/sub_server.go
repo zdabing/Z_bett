@@ -40,12 +40,33 @@ type subServer struct {
 	refreshCmd string
 
 	mu          sync.Mutex
-	lastRefresh time.Time
+	lastRefresh map[string]time.Time
 }
 
-func (s *subServer) readMeta() (subMeta, error) {
+func validSubProfileID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *subServer) targetDir(profile string) string {
+	if profile == "" {
+		return s.dir
+	}
+	return filepath.Join(s.dir, "profiles", profile)
+}
+
+func (s *subServer) readMeta(profile string) (subMeta, error) {
 	var meta subMeta
-	data, err := os.ReadFile(filepath.Join(s.dir, "meta.json"))
+	data, err := os.ReadFile(filepath.Join(s.targetDir(profile), "meta.json"))
 	if err != nil {
 		return meta, err
 	}
@@ -55,13 +76,18 @@ func (s *subServer) readMeta() (subMeta, error) {
 	return meta, nil
 }
 
-func (s *subServer) refreshLocked(ctx context.Context) error {
+func (s *subServer) refreshLocked(ctx context.Context, profile string) error {
 	if s.refreshCmd == "" {
 		return errors.New("refresh command not configured")
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "/bin/sh", "-c", s.refreshCmd)
+	var cmd *exec.Cmd
+	if profile == "" {
+		cmd = exec.CommandContext(runCtx, "/bin/sh", "-c", s.refreshCmd)
+	} else {
+		cmd = exec.CommandContext(runCtx, "/bin/sh", "-c", s.refreshCmd+` "$1"`, "sub-refresh", profile)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -73,12 +99,12 @@ func (s *subServer) refreshLocked(ctx context.Context) error {
 	return nil
 }
 
-func (s *subServer) ensureClientYAML(ctx context.Context, forceRefresh bool) (string, subMeta, error) {
-	yamlPath := filepath.Join(s.dir, "client.yaml")
+func (s *subServer) ensureClientYAML(ctx context.Context, profile string, forceRefresh bool) (string, subMeta, error) {
+	yamlPath := filepath.Join(s.targetDir(profile), "client.yaml")
 
 	if !forceRefresh {
 		if info, err := os.Stat(yamlPath); err == nil && info.Mode().IsRegular() {
-			meta, merr := s.readMeta()
+			meta, merr := s.readMeta(profile)
 			if merr == nil {
 				return yamlPath, meta, nil
 			}
@@ -87,17 +113,21 @@ func (s *subServer) ensureClientYAML(ctx context.Context, forceRefresh bool) (st
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.lastRefresh == nil {
+		s.lastRefresh = make(map[string]time.Time)
+	}
 
 	if !forceRefresh {
 		if info, err := os.Stat(yamlPath); err == nil && info.Mode().IsRegular() {
-			meta, merr := s.readMeta()
+			meta, merr := s.readMeta(profile)
 			if merr == nil {
 				return yamlPath, meta, nil
 			}
 		}
 	} else {
-		if !s.lastRefresh.IsZero() && time.Since(s.lastRefresh) < subRefreshCooldown {
-			meta, merr := s.readMeta()
+		last := s.lastRefresh[profile]
+		if !last.IsZero() && time.Since(last) < subRefreshCooldown {
+			meta, merr := s.readMeta(profile)
 			if merr == nil {
 				if info, serr := os.Stat(yamlPath); serr == nil && info.Mode().IsRegular() {
 					return yamlPath, meta, nil
@@ -106,39 +136,54 @@ func (s *subServer) ensureClientYAML(ctx context.Context, forceRefresh bool) (st
 		}
 	}
 
-	if err := s.refreshLocked(ctx); err != nil {
-		if forceRefresh {
+	if err := s.refreshLocked(ctx, profile); err != nil {
+		var exitErr *exec.ExitError
+		if forceRefresh && !(errors.As(err, &exitErr) && exitErr.ExitCode() == 4) {
 			// Fall back to existing snapshot on explicit refresh failure if present.
 			if info, serr := os.Stat(yamlPath); serr == nil && info.Mode().IsRegular() {
-				if meta, merr := s.readMeta(); merr == nil {
-					s.lastRefresh = time.Now()
+				if meta, merr := s.readMeta(profile); merr == nil {
+					s.lastRefresh[profile] = time.Now()
 					return yamlPath, meta, nil
 				}
 			}
 		}
 		return "", subMeta{}, err
 	}
-	s.lastRefresh = time.Now()
-	meta, err := s.readMeta()
+	s.lastRefresh[profile] = time.Now()
+	meta, err := s.readMeta(profile)
 	if err != nil {
 		return "", subMeta{}, err
 	}
 	return yamlPath, meta, nil
 }
 
-func extractSubToken(r *http.Request) (string, bool) {
+func extractSubRequest(r *http.Request) (token string, profile string, ok bool) {
 	path := r.URL.Path
 	if path == "/sub" {
-		return strings.TrimSpace(r.URL.Query().Get("token")), true
+		return strings.TrimSpace(r.URL.Query().Get("token")), strings.TrimSpace(r.URL.Query().Get("profile")), true
 	}
 	if strings.HasPrefix(path, "/sub/") {
-		seg := path[len("/sub/"):]
-		if seg == "" || strings.ContainsRune(seg, '/') {
-			return "", false
+		rest := path[len("/sub/"):]
+		parts := strings.Split(rest, "/")
+		switch len(parts) {
+		case 1:
+			seg := strings.TrimSpace(parts[0])
+			if seg == "" {
+				return "", "", false
+			}
+			return seg, strings.TrimSpace(r.URL.Query().Get("profile")), true
+		case 2:
+			t := strings.TrimSpace(parts[0])
+			p := strings.TrimSpace(parts[1])
+			if t == "" || p == "" {
+				return "", "", false
+			}
+			return t, p, true
+		default:
+			return "", "", false
 		}
-		return strings.TrimSpace(seg), true
 	}
-	return "", false
+	return "", "", false
 }
 
 func safeDownloadName(raw string) string {
@@ -165,22 +210,32 @@ func (s *subServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reqToken, ok := extractSubToken(r)
+	reqToken, reqProfile, ok := extractSubRequest(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 
-	meta, err := s.readMeta()
+	meta, err := s.readMeta("")
 	if err != nil || meta.Token == "" || reqToken == "" ||
 		subtle.ConstantTimeCompare([]byte(reqToken), []byte(meta.Token)) != 1 {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 
+	if reqProfile != "" && !validSubProfileID(reqProfile) {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
 	forceRefresh := r.URL.Query().Get("refresh") == "1"
-	yamlPath, freshMeta, err := s.ensureClientYAML(r.Context(), forceRefresh)
+	yamlPath, freshMeta, err := s.ensureClientYAML(r.Context(), reqProfile, forceRefresh)
 	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 4 {
+			http.NotFound(w, r)
+			return
+		}
 		http.Error(w, "Subscription Unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -248,14 +303,15 @@ func SubServeCLI(args []string) int {
 	}
 
 	handler := &subServer{
-		dir:        dir,
-		refreshCmd: strings.TrimSpace(refreshCmd),
+		dir:         dir,
+		refreshCmd:  strings.TrimSpace(refreshCmd),
+		lastRefresh: make(map[string]time.Time),
 	}
 
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      90 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

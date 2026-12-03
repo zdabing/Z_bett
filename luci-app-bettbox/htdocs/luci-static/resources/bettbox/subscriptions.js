@@ -28,7 +28,7 @@ function load(fresh) {
 	});
 }
 function mount() {
-	[['bettbox-subscriptions-css','subscriptions.css','20261202-3'],['bettbox-scripts-css','scripts.css','20261202-2']].forEach(function(item) {
+	[['bettbox-subscriptions-css','subscriptions.css','20261203-1'],['bettbox-scripts-css','scripts.css','20261202-2']].forEach(function(item) {
 		if (!document.getElementById(item[0])) document.head.appendChild(E('link', { id: item[0], rel: 'stylesheet', href: L.resource('bettbox/' + item[1]) + '?v=' + item[2] }));
 	});
 }

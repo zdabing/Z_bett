@@ -34,6 +34,14 @@ function cmd_gen_token() {
 	print(out);
 }
 
+function to_nonneg(val) {
+	let s = trim('' + (val ?? ''));
+	if (!match(s, /^[0-9]+$/))
+		return 0;
+	let n = int(s);
+	return n > 0 ? n : 0;
+}
+
 function cmd_status() {
 	let ctx = cursor();
 	let u = (s, o, d) => ctx.get('bettbox', s, o) ?? d;
@@ -83,20 +91,6 @@ function cmd_status() {
 		try { meta = json(readfile('/var/run/bettbox-sub/meta.json')); } catch (e) { meta = null; }
 	}
 
-	let profiles = [];
-	let all = ctx.get_all('bettbox') ?? {};
-	let active_profile = u('config', 'profile', '');
-	for (let sid in keys(all)) {
-		let sec = all[sid];
-		if (sec?.['.type'] != 'subscription') continue;
-		push(profiles, {
-			id: sid,
-			label: sec.label || sid,
-			is_merged: length(sec.merge_members ?? '') > 0,
-			active: sid == active_profile
-		});
-	}
-
 	let scheme = (length(tls_cert) && length(tls_key)) ? 'https' : 'http';
 	let host_lan = (bind_mode == 'local') ? '127.0.0.1' : lan_ip;
 	let lan_url = length(token) ? sprintf('%s://%s:%d/sub/%s', scheme, host_lan, port, token) : '';
@@ -112,6 +106,51 @@ function cmd_status() {
 				pub_url = sprintf('%s://%s:%d/sub/%s', scheme, h, port, token);
 			}
 		}
+	}
+
+	let profiles = [];
+	let all = ctx.get_all('bettbox') ?? {};
+	let active_profile = u('config', 'profile', '');
+	for (let sid in keys(all)) {
+		let sec = all[sid];
+		if (sec?.['.type'] != 'subscription') continue;
+		let is_merged = length(sec.merge_members ?? '') > 0;
+		let member_ids = [];
+		if (is_merged) {
+			if (type(sec.merge_members) == 'array') {
+				member_ids = filter(sec.merge_members, m => length(trim('' + m)) > 0);
+			} else {
+				for (let m in split(trim('' + sec.merge_members), /\s+/)) {
+					if (length(m) > 0)
+						push(member_ids, m);
+				}
+			}
+		} else {
+			push(member_ids, sid);
+		}
+		let sum_up = 0, sum_down = 0, sum_total = 0, min_expire = 0;
+		for (let mid in member_ids) {
+			let m = all[mid];
+			if (type(m) != 'object') continue;
+			sum_up += to_nonneg(m.sub_upload);
+			sum_down += to_nonneg(m.sub_download);
+			sum_total += to_nonneg(m.sub_total);
+			let exp = to_nonneg(m.sub_expire);
+			if (exp > 0 && (min_expire == 0 || exp < min_expire))
+				min_expire = exp;
+		}
+		push(profiles, {
+			id: sid,
+			label: sec.label || sid,
+			is_merged: is_merged,
+			active: sid == active_profile,
+			lan_url: length(lan_url) ? sprintf('%s/%s', lan_url, sid) : '',
+			public_url: length(pub_url) ? sprintf('%s/%s', pub_url, sid) : '',
+			upload: sum_up,
+			download: sum_down,
+			total: sum_total,
+			expire: min_expire
+		});
 	}
 
 	let nginx_snippet = sprintf(

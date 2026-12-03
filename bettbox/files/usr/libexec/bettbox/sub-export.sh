@@ -24,7 +24,16 @@ ensure_token() {
 }
 
 resolve_sid() {
-	local sid
+	local req_sid="$1" sid
+	if [ -n "$req_sid" ]; then
+		case "$req_sid" in *[!A-Za-z0-9_-]*) die '无效的订阅 ID' ;; esac
+		if [ "$(uci_get "bettbox.$req_sid")" != "subscription" ]; then
+			printf '订阅不存在：%s\n' "$req_sid" >&2
+			return 4
+		fi
+		printf '%s' "$req_sid"
+		return 0
+	fi
 	sid=$(uci_get bettbox.sub.profile)
 	if [ -n "$sid" ]; then
 		case "$sid" in *[!A-Za-z0-9_-]*) die '无效的订阅 ID' ;; esac
@@ -38,13 +47,13 @@ resolve_sid() {
 }
 
 render_sub() (
-	local work sid src base managed use_script is_managed=0
-	local active_nodes active_names has_nodes=0 names_arg=""
+	local req_sid="$1" work sid src base managed use_script is_managed=0
+	local active_nodes active_names has_nodes=0 names_arg="" target_dir="$SUB_RUN"
 	mkdir -p "$SUB_RUN" "$BETTBOX_RUN" "$BETTBOX_STATE" || return 1
 	chmod 700 "$SUB_RUN" 2>/dev/null || true
 
 	ensure_token >/dev/null || return 1
-	sid=$(resolve_sid) || return 1
+	sid=$(resolve_sid "$req_sid") || return $?
 	src=$(profile_file "$sid")
 	[ -f "$src" ] || die "订阅文件不存在：$src"
 
@@ -100,7 +109,9 @@ render_sub() (
 
 	local out_yaml="$work/client.yaml" out_meta="$work/meta.json" validation="$work/val.log" core
 	core=$(core_binary)
-	ucode /usr/libexec/bettbox/sub-render.uc "$base" "$out_yaml" "$out_meta" "$sid" $([ "$has_nodes" = 1 ] && echo keep-markers) || die '客户端订阅渲染失败'
+	ucode /usr/libexec/bettbox/sub-render.uc "$base" "$out_yaml" "$out_meta" "$sid" \
+		$([ "$has_nodes" = 1 ] && echo keep-markers) \
+		$([ -n "$req_sid" ] && echo per-profile) || die '客户端订阅渲染失败'
 
 	if [ "$has_nodes" = 1 ]; then
 		timeout 20 /usr/bin/mihomo bettbox-patch-nodes "$out_yaml" "$active_nodes" "$out_yaml.patched" || die '节点库注入失败'
@@ -112,9 +123,16 @@ render_sub() (
 		die '客户端配置校验失败'
 	fi
 
+	if [ -n "$req_sid" ]; then
+		target_dir="$SUB_RUN/profiles/$sid"
+		mkdir -p "$target_dir" || return 1
+		chmod 700 "$SUB_RUN/profiles" "$target_dir" 2>/dev/null || true
+	fi
+
 	chmod 600 "$out_yaml" "$out_meta"
-	mv -f "$out_yaml" "$SUB_RUN/client.yaml"
-	mv -f "$out_meta" "$SUB_RUN/meta.json"
+	mv -f "$out_yaml" "$target_dir/client.yaml"
+	mv -f "$out_meta" "$target_dir/meta.json"
+	[ -n "$req_sid" ] || rm -rf "$SUB_RUN/profiles"
 )
 
 refresh_if_enabled() {
@@ -185,7 +203,7 @@ cmd_action() {
 
 case "$1" in
 render)
-	render_sub
+	render_sub "$2"
 	;;
 refresh-if-enabled)
 	refresh_if_enabled
