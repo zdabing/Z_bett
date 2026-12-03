@@ -380,8 +380,28 @@ if (include_home && uci('home', 'enabled') == '1') {
 				base.proxies = [];
 			base.proxies = filter(base.proxies, p => p?.name != h.proxy.name);
 			push(base.proxies, h.proxy);
+
+			let home_group = (h.proxy.name == '🏠 回家内网') ? '🏠 回家通道' : '🏠 回家内网';
+			if (type(base['proxy-groups']) != 'array')
+				base['proxy-groups'] = [];
+			base['proxy-groups'] = filter(base['proxy-groups'], g => g?.name != home_group);
+			let insert_at = length(base['proxy-groups']) > 0 ? 1 : 0;
+			splice(base['proxy-groups'], insert_at, 0, {
+				name: home_group,
+				type: 'select',
+				proxies: [h.proxy.name, 'DIRECT']
+			});
+
 			if (type(h.rules) == 'array' && length(h.rules) > 0) {
-				let clean_rules = filter(h.rules, r => type(r) == 'string' && length(trim(r)) > 0);
+				let clean_rules = [];
+				for (let raw_rule in h.rules) {
+					if (type(raw_rule) != 'string' || !length(trim(raw_rule)))
+						continue;
+					let parsed = parse_shared_rule(raw_rule);
+					if (parsed.has_target)
+						parsed.target = home_group;
+					push(clean_rules, format_shared_rule(parsed));
+				}
 				if (length(clean_rules) > 0)
 					base.rules = concat(clean_rules, base.rules);
 			}

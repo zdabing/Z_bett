@@ -776,7 +776,7 @@ return {
 			args: { host: '' },
 			call: function(request) {
 				let host = trim('' + (request.args.host ?? ''));
-				if (length(host) > 253 || (length(host) && !match(host, /^[A-Za-z0-9._:\[\]-]+$/)))
+				if (length(host) > 253 || (length(host) && !match(host, /^[]A-Za-z0-9._:[-]+$/)))
 					return { ok: false, error: '证书域名或 IP 格式无效' };
 				let cmd = 'ucode /usr/libexec/bettbox/home.uc gen-cert' + (length(host) ? (' ' + shellquote(host)) : '');
 				let res = run_result(cmd);

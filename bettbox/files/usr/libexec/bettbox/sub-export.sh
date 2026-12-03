@@ -118,7 +118,21 @@ render_sub() (
 		mv -f "$out_yaml.patched" "$out_yaml"
 	fi
 
-	if ! timeout 120 "$core" -t -d "$SUB_RUN" -f "$out_yaml" >"$validation" 2>&1; then
+	local proxy_url="" mp
+	mp=$(uci_get bettbox.config.mixed_port)
+	case "$mp" in ''|*[!0-9]*) mp="" ;; esac
+	if [ -n "$mp" ] && [ "$mp" -gt 0 ] && [ "$mp" -le 65535 ] &&
+		netstat -tuln 2>/dev/null | grep -Eq "[:.]${mp}[[:space:]]"; then
+		proxy_url="http://127.0.0.1:$mp"
+	fi
+
+	if [ -n "$proxy_url" ]; then
+		HTTP_PROXY="$proxy_url" HTTPS_PROXY="$proxy_url" NO_PROXY="127.0.0.1,localhost" \
+			timeout 120 "$core" -t -d "$BETTBOX_ETC" -f "$out_yaml" >"$validation" 2>&1
+	else
+		timeout 120 "$core" -t -d "$BETTBOX_ETC" -f "$out_yaml" >"$validation" 2>&1
+	fi
+	if [ $? -ne 0 ]; then
 		tail -5 "$validation" >&2
 		die '客户端配置校验失败'
 	fi

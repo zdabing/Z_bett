@@ -92,9 +92,9 @@ function showQrModal(title, urlText) {
 		code,
 		E('p', { 'class': 'small muted' }, '使用 FlClash / Mihomo Party / Shadowrocket 扫码导入，客户端更新订阅时将自动同步最新节点与流量信息。')
 	]);
-	var modal = UI.modal(title, body, [
+	UI.modal(title, body, [
 		UI.button('复制链接', function() { copyText(urlText, '订阅链接'); }, 'primary', 'copy'),
-		UI.button('关闭', function() { modal.close(); })
+		UI.button('关闭', ui.hideModal)
 	]);
 }
 
@@ -154,9 +154,13 @@ function buildPanel(initialState, opts) {
 
 	var regenTokenBtn = UI.button('重置 Token', function() {
 		if (busy) return;
-		UI.confirm('重置订阅 Token', '重置后原有订阅链接将立即失效，手机 / 电脑客户端需要替换为新链接，确定继续？').then(function(ok) {
-			if (ok) runAction('regen_token');
-		});
+		UI.modal('重置订阅 Token', E('p', {}, '重置后原有订阅链接将立即失效，手机 / 电脑客户端需要替换为新链接，确定继续？'), [
+			UI.button('取消', ui.hideModal),
+			UI.button('确认重置', function() {
+				ui.hideModal();
+				runAction('regen_token');
+			}, 'danger', 'refresh')
+		]);
 	}, 'danger', 'refresh');
 
 	var nginxPre = E('pre', { 'class': 'bb-sub-code mono' });

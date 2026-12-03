@@ -81,7 +81,12 @@ function valid_host_or_empty(s) {
 		return true;
 	if (length(v) > 253 || substr(v, 0, 1) == '-')
 		return false;
-	return match(v, /^[A-Za-z0-9._:\[\]-]+$/) != null;
+	const allowed = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:[]-';
+	for (let i = 0; i < length(v); i++) {
+		if (index(allowed, substr(v, i, 1)) < 0)
+			return false;
+	}
+	return true;
 }
 
 function parse_port(v, fallback) {
@@ -465,9 +470,10 @@ function build_exports(cfg, net, cert_info, cidrs) {
 	if (!length(sni)) {
 		if (!is_ip_literal(host) && host != 'YOUR_DDNS_OR_IP')
 			sni = host;
-		else if (length(cert_info?.dns_names) && cert_info.dns_names[0])
-			sni = cert_info.dns_names[0];
-		else
+		else if (length(cert_info?.dns_names) && cert_info.dns_names[0]) {
+			let dn = trim('' + cert_info.dns_names[0]);
+			sni = (substr(dn, 0, 2) == '*.') ? ('home.' + substr(dn, 2)) : dn;
+		} else
 			sni = 'home.bettbox.local';
 	}
 
