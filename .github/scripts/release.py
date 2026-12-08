@@ -72,9 +72,11 @@ def metadata(tool, path):
 def provenance(run_id, architectures=TARGETS):
     require(re.fullmatch('[0-9]+', run_id), 'invalid build run ID')
     workflow = json.loads(run(['gh', 'api', 'repos/' + REPOSITORY + '/actions/runs/' + run_id]))
-    require(workflow.get('path') == '.github/workflows/build.yml' and workflow.get('event') == 'workflow_dispatch'
-            and workflow.get('head_branch') == 'main' and workflow.get('head_repository', {}).get('full_name') == REPOSITORY,
-            'artifacts must come from this repository main-branch build workflow')
+    is_dispatch_main = workflow.get('event') == 'workflow_dispatch' and workflow.get('head_branch') == 'main'
+    is_build_tag = workflow.get('event') == 'push' and str(workflow.get('head_branch', '')).startswith('build/')
+    require(workflow.get('path') == '.github/workflows/build.yml' and (is_dispatch_main or is_build_tag)
+            and workflow.get('head_repository', {}).get('full_name') == REPOSITORY,
+            'artifacts must come from this repository build workflow')
     commit = workflow.get('head_sha', '')
     require(re.fullmatch('[a-f0-9]{40}', commit), 'invalid artifact source commit')
     jobs = json.loads(run(['gh', 'api', 'repos/' + REPOSITORY + '/actions/runs/' + run_id + '/jobs?per_page=100']))['jobs']

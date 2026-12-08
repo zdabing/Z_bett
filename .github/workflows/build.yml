@@ -292,7 +292,7 @@ jobs:
   release:
     name: Publish verified APK update feed
     if: needs.rust-check.outputs.publish == 'true'
-    needs: build
+    needs: [rust-check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
