@@ -61,6 +61,9 @@ const directDnsRuleProviders = directRules
   .map((rule) => rule.split(',')[1])
   .filter((provider) => provider !== 'games_download_cn');
 
+const domesticNasDomains = ['ug.link', 'ugnas.com', 'ugreen.com'];
+const domesticNasDirectRules = domesticNasDomains.map((domain) => `DOMAIN-SUFFIX,${domain},直连`);
+
 const excludeFilter =
   /群|返利|循环|官网|客服|网站|网址|获取|订阅|流量|到期|机场|下次|版本|官址|备用|过期|已用|联系|邮箱|工单|贩卖|通知|倒卖|防止|国内|地址|频道|电报|无法|说明|提示|访问|支持|教程|关注|更新|作者|加入|超时|收藏|优惠|福利|邀请|好友|失联|选择|剩余|公益|发布|DIZTNA|通路|登录|禁止|定时|渠道|牢记|永久|余额|阁下|本站|刷新|导航|建议|重置|以下|过滤|⚠️|@|t\.me\/\+|\bexpire\b|\bhttps?:\/\/|\.com|\btraffic\b/iu;
 
@@ -2017,6 +2020,9 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
     nameserverPolicy[`rule-set:${provider}`] ??= policyDNS(group);
   }
   nameserverPolicy[`rule-set:${['cn', ...directDnsRuleProviders].join(',')}`] = chinaDNS;
+  for (const domain of domesticNasDomains) {
+    nameserverPolicy[`+.${domain}`] = chinaDNS;
+  }
 
   const dns = {
     enable: true,
@@ -2028,6 +2034,7 @@ function buildDnsAndHostsConfig(config, filteredProxies, dnsPolicyGroups) {
       '*',
       'rule-set:cn',
       ...directDnsRuleProviders.map((provider) => `rule-set:${provider}`),
+      ...domesticNasDomains.map((domain) => `+.${domain}`),
       'rule-set:private',
       'rule-set:fakeip_filter',
       'rule-set:connectcheck',
@@ -2115,6 +2122,7 @@ function main(config) {
     ...prefixRules,
     ...priorityRules,
     ...directRules,
+    ...domesticNasDirectRules,
     ...(ruleOptionsEnable.禁用内核QUIC流量 ? blockQuicRules : []),
     ...functionalRules,
     'RULE-SET,geolocation-!cn,默认代理',

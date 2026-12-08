@@ -909,7 +909,8 @@ function cmd_client_json() {
 		proxy: exports.proxy,
 		rules: exports.rules,
 		host_placeholder: exports.host_placeholder,
-		node_name: cfg.node_name
+		node_name: cfg.node_name,
+		lan_ip: net.lan_ip
 	}));
 }
 

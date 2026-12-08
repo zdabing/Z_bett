@@ -51,7 +51,7 @@ function plain_safe(s) {
 		if (index(" \t:#{}[],&*!|>'\"%@`?", substr(s, i, 1)) >= 0)
 			return false;
 	}
-	if (substr(s, 0, 1) == '-' || substr(s, 0, 1) == '?')
+	if (substr(s, 0, 1) == '-' || substr(s, 0, 1) == '?' || substr(s, 0, 1) == '+')
 		return false;
 	let lower = lc(s);
 	if (lower in ['true', 'false', 'yes', 'no', 'on', 'off', 'null', '~', 'nan'])

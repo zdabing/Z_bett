@@ -42,41 +42,55 @@ export function protect_real_ip(config, domains) {
 		let key=rule.kind+','+rule.domain;
 		if(!seen[key]) { seen[key]=true;push(names,rule); }
 	}
-	if(!length(names) || config?.dns?.['enhanced-mode']!='fake-ip')return;
-	let dns=config.dns,mode=dns['fake-ip-filter-mode']??'blacklist';
-	let filters=dns['fake-ip-filter']??[];
-	if(type(filters)!='array')die('dns.fake-ip-filter 必须为列表\n');
-	if(mode=='blacklist') {
-		let result=map(filters,entry=>entry),entries={};
-		for(let entry in filters)entries[entry]=true;
+	if(!length(names) || type(config?.dns)!='object')return;
+	let dns=config.dns;
+	if(dns['enhanced-mode']=='fake-ip') {
+		let mode=dns['fake-ip-filter-mode']??'blacklist';
+		let filters=dns['fake-ip-filter']??[];
+		if(type(filters)!='array')die('dns.fake-ip-filter 必须为列表\n');
+		if(mode=='blacklist') {
+			let result=map(filters,entry=>entry),entries={};
+			for(let entry in filters)entries[entry]=true;
+			for(let rule in names) {
+				let pattern=(rule.kind=='DOMAIN-SUFFIX'?'+.':'')+rule.domain;
+				if(!entries[pattern]){push(result,pattern);entries[pattern]=true;}
+			}
+			dns['fake-ip-filter']=result;
+		} else {
+			let rules=map(names,r=>r.kind+','+r.domain+',real-ip');
+			if(mode=='rule') {
+				let owned={};for(let rule in rules)owned[rule]=true;
+				for(let rule in filters)if(!owned[rule])push(rules,rule);
+			} else if(mode=='whitelist') {
+				// Preserve domain-pattern matching exactly in an inline domain provider,
+				// rather than approximating whitelist patterns with routing wildcards.
+				let patterns=[];
+				for(let entry in filters) {
+					let kind=substr(entry,0,8)=='geosite:'?'GEOSITE':substr(entry,0,9)=='rule-set:'?'RULE-SET':null;
+					if(kind)for(let name in split(substr(entry,kind=='GEOSITE'?8:9),','))push(rules,kind+','+name+',fake-ip');
+					else push(patterns,entry);
+				}
+				if(length(patterns)) {
+					let providers=config['rule-providers']??{},name='bettbox-dns-whitelist',n=0;
+					while(providers[name]!=null)name='bettbox-dns-whitelist-'+(++n);
+					providers[name]={type:'inline',behavior:'domain',payload:patterns};
+					config['rule-providers']=providers;push(rules,'RULE-SET,'+name+',fake-ip');
+				}
+				push(rules,'MATCH,real-ip');dns['fake-ip-filter-mode']='rule';
+			} else die('不支持的 fake-ip-filter-mode\n');
+			dns['fake-ip-filter']=rules;
+		}
+	}
+	let direct_dns=dns['direct-nameserver']??dns['default-nameserver'];
+	let has_direct=(type(direct_dns)=='array'&&length(direct_dns)>0)||(type(direct_dns)=='string'&&length(trim(direct_dns))>0);
+	if(dns.enable==true && has_direct) {
+		if(type(dns['nameserver-policy'])!='object')dns['nameserver-policy']={};
+		let policy=dns['nameserver-policy'];
 		for(let rule in names) {
 			let pattern=(rule.kind=='DOMAIN-SUFFIX'?'+.':'')+rule.domain;
-			if(!entries[pattern]){push(result,pattern);entries[pattern]=true;}
+			if(policy[pattern]==null)policy[pattern]=direct_dns;
 		}
-		dns['fake-ip-filter']=result;return;
 	}
-	let rules=map(names,r=>r.kind+','+r.domain+',real-ip');
-	if(mode=='rule') {
-		let owned={};for(let rule in rules)owned[rule]=true;
-		for(let rule in filters)if(!owned[rule])push(rules,rule);
-	} else if(mode=='whitelist') {
-		// Preserve domain-pattern matching exactly in an inline domain provider,
-		// rather than approximating whitelist patterns with routing wildcards.
-		let patterns=[];
-		for(let entry in filters) {
-			let kind=substr(entry,0,8)=='geosite:'?'GEOSITE':substr(entry,0,9)=='rule-set:'?'RULE-SET':null;
-			if(kind)for(let name in split(substr(entry,kind=='GEOSITE'?8:9),','))push(rules,kind+','+name+',fake-ip');
-			else push(patterns,entry);
-		}
-		if(length(patterns)) {
-			let providers=config['rule-providers']??{},name='bettbox-dns-whitelist',n=0;
-			while(providers[name]!=null)name='bettbox-dns-whitelist-'+(++n);
-			providers[name]={type:'inline',behavior:'domain',payload:patterns};
-			config['rule-providers']=providers;push(rules,'RULE-SET,'+name+',fake-ip');
-		}
-		push(rules,'MATCH,real-ip');dns['fake-ip-filter-mode']='rule';
-	} else die('不支持的 fake-ip-filter-mode\n');
-	dns['fake-ip-filter']=rules;
 };
 
 function dns_values(value, path) {

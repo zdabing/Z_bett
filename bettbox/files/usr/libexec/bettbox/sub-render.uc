@@ -35,7 +35,7 @@ function plain_safe(s) {
 		if (index(" \t:#{}[],&*!|>'\"%@`?", substr(s, i, 1)) >= 0)
 			return false;
 	}
-	if (substr(s, 0, 1) == '-' || substr(s, 0, 1) == '?')
+	if (substr(s, 0, 1) == '-' || substr(s, 0, 1) == '?' || substr(s, 0, 1) == '+')
 		return false;
 	let lower = lc(s);
 	if (lower in ['true', 'false', 'yes', 'no', 'on', 'off', 'null', '~', 'nan'])
@@ -386,11 +386,18 @@ if (include_home && uci('home', 'enabled') == '1') {
 				base['proxy-groups'] = [];
 			base['proxy-groups'] = filter(base['proxy-groups'], g => g?.name != home_group);
 			let insert_at = length(base['proxy-groups']) > 0 ? 1 : 0;
-			splice(base['proxy-groups'], insert_at, 0, {
+			let home_grp = {
 				name: home_group,
 				type: 'select',
 				proxies: [h.proxy.name, 'DIRECT']
-			});
+			};
+			let home_lan_ip = trim('' + (h.lan_ip ?? ''));
+			if (length(home_lan_ip)) {
+				let h_host = (index(home_lan_ip, ':') >= 0 && substr(home_lan_ip, 0, 1) != '[') ? ('[' + home_lan_ip + ']') : home_lan_ip;
+				home_grp.url = 'http://' + h_host + '/';
+				home_grp['expected-status'] = '200-499';
+			}
+			splice(base['proxy-groups'], insert_at, 0, home_grp);
 
 			if (type(h.rules) == 'array' && length(h.rules) > 0) {
 				let clean_rules = [];

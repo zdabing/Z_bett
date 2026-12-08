@@ -1,5 +1,13 @@
 # 更新日志
 
+## v2026.12.08 · 2026-12-08
+
+面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r20` 和 `luci-app-bettbox 1.20.3-r3`。
+
+- **国产 NAS 直连与零 DNS 泄露兼顾**：在 `managed-routing.js` 保留 `v1.20.3` 境外默认 `nameserver`（防冷门海外域名 DNS 泄露）的基础上，内置绿联 NAS 域名（`ug.link`、`ugnas.com`、`ugreen.com`）国内 DoH 解析、Fake-IP 豁免与置顶 `直连` 规则，修复绿联 App 在内网因 GeoDNS 解析到美东节点及 Fake-IP 导致无法连接的问题；同步升级 `dns-policy.uc` 的 `protect_real_ip()`，使「真实 IP 域名」除豁免 Fake-IP 外也自动走国内直连 DNS；`render.uc` 与 `sub-render.uc` 的 YAML 序列化补齐 `+` 开头键名引号转义。
+- **完善「内网回家」与 `/sub` 客户端订阅体验**：`sub-render.uc` 在注入回家节点时自动创建 `🏠 回家内网` 策略组（附带路由器内网测速地址 `http://<lan_ip>/` 与 `expected-status: 200-499`，在保持服务端 `MATCH,REJECT` 安全策略的前提下支持真实内网延迟测速）；修复泛域名证书导出带 `*` 通配符 SNI、修复 OpenWrt musl POSIX 正则导致保存域名失败与自签证书校验误报、修复 `sub-export.sh` 校验缺少 MMDB 时卡死超时以及 `sub-publish.js` 二维码弹窗关闭与重置 Token 确认异常。
+- **自动化按需构建触发**：`.github/workflows/build.yml` 支持推送 `build/**` 标签按需自动构建与发版（默认 `aarch64_generic`，普通 `main` 提交不触发）。
+
 ## v2026.12.03 · 2026-12-03
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r19` 和 `luci-app-bettbox 1.20.3-r2`。
