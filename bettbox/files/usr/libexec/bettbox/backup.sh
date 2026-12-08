@@ -7,13 +7,17 @@
 umask 077
 
 create() {
-	[ -n "$1" ] || die "usage: backup.sh create <file.tar>"
+	local out="$1"
+	[ -n "$out" ] || die "usage: backup.sh create <file.tar>"
+	case "$out" in
+		/etc/config/*|etc/config/*) die "refusing to write backup inside /etc/config" ;;
+	esac
 	set -- etc/config/bettbox etc/bettbox/profiles etc/bettbox/scripts etc/bettbox/rules
 	[ ! -f /etc/bettbox/nodes.json ] || set -- "$@" etc/bettbox/nodes.json
 	[ ! -d /etc/bettbox/homebound ] || set -- "$@" etc/bettbox/homebound
-	tar -C / -cf "$1" "$@" 2>/dev/null || die "backup failed"
-	chmod 600 "$1" || die "could not secure backup permissions"
-	log "backup written to $1"
+	tar -C / -cf "$out" "$@" 2>/dev/null || die "backup failed"
+	chmod 600 "$out" || die "could not secure backup permissions"
+	log "backup written to $out"
 }
 
 restore() (

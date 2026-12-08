@@ -1,5 +1,11 @@
 # 更新日志
 
+## v2026.12.08-r1 · 2026-12-08
+
+面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r21` 和 `luci-app-bettbox 1.20.3-r3`。
+
+- **紧急修复 `backup.sh` 创建备份时覆写 `/etc/config/bettbox` 的严重缺陷**：修复 `backup.sh` `create()` 中 `set --` 覆盖位置参数 `$1` 导致 `tar -cf "$1"` 将备份归档直接写入 `/etc/config/bettbox` 的问题（影响应用内更新前自动备份与手动/WebDAV 备份），并新增输出路径护栏拒绝写入 `/etc/config/*`。
+
 ## v2026.12.08 · 2026-12-08
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r20` 和 `luci-app-bettbox 1.20.3-r3`。
