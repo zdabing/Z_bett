@@ -100,7 +100,7 @@ function watchField(control,o,changed){
 return view.extend({
 	load:function(){return Promise.all([uci.load('bettbox'),callProxyGroups('GET','/proxies','').catch(function(){return null;})]);},
 	render:function(data){var inputs=[],selected='general',content=E('div',{'class':'settings-content','role':'region','aria-label':'基础与外观设置'}),sections=[],categories=[['general','基础与外观','settings'],['network','代理与 DNS','lan'],['devices','设备分流','lan'],['home','内网回家','home'],['resources','内核与维护','layers']],tunPanel=null;
-		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261202-2'}));
+		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261210-1'}));
 		var rawCat=new URLSearchParams(window.location.search).get('category'),openFold=rawCat==='other';
 		var requested=(rawCat==='tun'||rawCat==='dns'||rawCat==='other')?'network':rawCat;
 		if(categories.some(function(c){return c[0]===requested;}))selected=requested;

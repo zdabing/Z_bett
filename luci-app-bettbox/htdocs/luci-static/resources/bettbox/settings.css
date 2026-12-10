@@ -55,10 +55,10 @@
 .bb-app.bb-settings .setting-row.flag .switch{width:42px;height:32px;min-height:32px;padding:0;border:0;background:transparent;border-radius:10px}
 .bb-app.bb-settings .setting-row.flag .switch.is-managed:disabled{cursor:not-allowed}
 .bb-app.bb-settings .setting-row.flag .switch::before{content:'';position:absolute;left:1px;top:4px;width:40px;height:24px;border-radius:14px;background:var(--bb-accent)}
-.bb-app.bb-settings .setting-row.flag .switch.off::before{background:var(--switch-off,#bdc7c0)}
+.bb-app.bb-settings .setting-row.flag .switch.off::before{background:var(--switch-off,rgba(29,29,31,0.20))}
 .bb-app.bb-settings .setting-row.flag .switch::after{width:18px;height:18px;top:7px;right:4px;left:auto}
 .bb-app.bb-settings .setting-row.flag .switch.off::after{left:4px;right:auto}
-.bb-app.bb-settings .settings-save-bar{position:sticky;left:auto;right:auto;bottom:10px;z-index:16;width:100%;max-width:none;margin:12px 0 0;padding:8px 14px;border:1px solid var(--bb-line);border-radius:12px;background:var(--surface);box-shadow:var(--bb-shadow,0 3px 14px #233c3310);backdrop-filter:var(--bb-blur);-webkit-backdrop-filter:var(--bb-blur);min-height:52px}
+.bb-app.bb-settings .settings-save-bar{position:sticky;left:auto;right:auto;bottom:10px;z-index:16;width:100%;max-width:none;margin:12px 0 0;padding:8px 16px;border:1px solid var(--bb-line);border-radius:var(--bb-radius,18px);background:var(--bg-glass,var(--surface-solid,var(--surface)));box-shadow:var(--bb-shadow,0 1px 2px rgba(15,23,42,0.03),0 6px 20px rgba(15,23,42,0.04));backdrop-filter:saturate(180%) blur(18px);-webkit-backdrop-filter:saturate(180%) blur(18px);min-height:52px}
 .bb-app.bb-settings .settings-save-bar .btn{min-height:36px;padding:7px 12px;font-size:12px}
 .bb-app.bb-settings .settings-save-bar strong{font-size:12px;font-weight:500}
 .bb-app.bb-settings .settings-panel.device-settings,.bb-app.bb-settings .settings-panel.device-fallback-panel{overflow:visible}

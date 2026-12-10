@@ -21,7 +21,7 @@ function toggle(value, label, change) {
 function dialog(title, content, actions, options) {
 	options = options || {};
 	UI.mount();
-	if (!document.getElementById('bettbox-subscriptions-css')) document.head.appendChild(E('link', { id: 'bettbox-subscriptions-css', rel: 'stylesheet', href: L.resource('bettbox/subscriptions.css') + '?v=20261203-1' }));
+	if (!document.getElementById('bettbox-subscriptions-css')) document.head.appendChild(E('link', { id: 'bettbox-subscriptions-css', rel: 'stylesheet', href: L.resource('bettbox/subscriptions.css') + '?v=20261210-1' }));
 	var busy = false, closed = false, disabled = [], controller;
 	var body = E('div', { 'class': 'hub-dialog-body' }, content);
 	var footer = E('footer', { 'class': 'hub-dialog-foot' }, actions || []);
@@ -47,6 +47,7 @@ function dialog(title, content, actions, options) {
 		}
 	};
 	element.addEventListener('cancel', function(ev) { ev.preventDefault(); controller.close(); });
+	element.addEventListener('click', function(ev) { if (ev.target === element) controller.close(); });
 	if (!dialogs++) { oldOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden'; }
 	document.body.appendChild(element); element.showModal(); return controller;
 }

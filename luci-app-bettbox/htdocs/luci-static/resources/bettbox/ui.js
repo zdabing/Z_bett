@@ -74,7 +74,7 @@ function button(label,fn,kind,ico){
 var styles = { meridian:'Meridian 默认', apple:'Apple 卡片', host:'跟随宿主主题' };
 var styleLabels = { meridian:'Meridian', apple:'Apple', host:'跟随宿主' };
 var styleOrder = ['meridian', 'apple', 'host'];
-var accents = { blue:['极光蓝','#2563eb'], teal:['翡翠青','#0d9488'], indigo:['靛蓝紫','#4f46e5'], ink:['极简墨','#18181b'], amber:['暖琥珀','#ea580c'] };
+var accents = { blue:['极光蓝','#0071e3'], teal:['翡翠青','#0d9488'], indigo:['靛蓝紫','#4f46e5'], ink:['极简墨','#18181b'], amber:['暖琥珀','#d97706'] };
 var modes = { system:'跟随系统', light:'浅色', dark:'深色' };
 var appearanceKey = 'bettbox.appearance.v1';
 var appearance, systemScheme, appearanceListeners = [];
@@ -477,7 +477,7 @@ function mount(){
 	if(!link){
 		var guard=E('style',{id:'bettbox-fouc-guard'},'.bb-app{visibility:hidden}');
 		var reveal=function(){if(guard.parentNode)guard.remove();};
-		link=E('link',{id:'bettbox-ui-css',rel:'stylesheet',href:L.resource('bettbox/ui.css')+'?v=20261202-2'});
+		link=E('link',{id:'bettbox-ui-css',rel:'stylesheet',href:L.resource('bettbox/ui.css')+'?v=20261210-1'});
 		link.addEventListener('load',reveal,{once:true});
 		link.addEventListener('error',reveal,{once:true});
 		document.head.appendChild(guard);

@@ -1,5 +1,12 @@
 # 更新日志
 
+## v2026.12.10-r1 · 2026-12-10
+
+面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r22` 和 `luci-app-bettbox 1.20.4-r2`。
+
+- **编辑弹框与全站视觉对齐 `luci-zen`（`v0.2.6-r12` / Z Design System v2.0.0）**：将「编辑订阅」与「编辑节点」由右侧全高抽屉升级为桌面端居中圆角浮层弹窗（毛玻璃遮罩、圆形关闭按钮、点击遮罩安全关闭与未保存保护），移动端（`<= 767px`）自动转为带顶部拖拽条的 Bottom Sheet。
+- **统一色板、圆角、导航胶囊与清理旧色**：Meridian / Apple 浅深色板、圆角尺度（`18px/14px/10px` 与 `20px/14px/11px`）、5 色强调色、漫反射阴影与顶栏主导航选中胶囊全面对齐 `luci-zen`；补齐宿主模式无循环变量透传，清理残留旧绿调硬编码，并同步递增静态样式缓存版本号。
+
 ## v2026.12.10 · 2026-12-10
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r22` 和 `luci-app-bettbox 1.20.4-r1`。
