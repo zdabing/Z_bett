@@ -315,6 +315,13 @@ jobs:
           RELEASE_COMMIT: ${{ github.sha }}
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: python3 .github/scripts/release.py publish --tag "$RELEASE_TAG" --target "$BUILD_TARGET" --commit "$RELEASE_COMMIT" --repository "$RELEASE_REPOSITORY" --input release-assets
+      - name: Prune old releases (keep latest 3)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.rust-check.outputs.release_tag }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: python3 .github/scripts/cleanup-releases.py --repository "$RELEASE_REPOSITORY" --keep 3 --delete-tags --protect-tag "$RELEASE_TAG"
 
   cleanup-trigger-tag:
     name: Remove temporary build trigger tag

@@ -84,7 +84,7 @@
  	net.DefaultResolver.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 --- a/config/config.go
 +++ b/config/config.go
-@@ -177,8 +177,10 @@
+@@ -178,8 +178,11 @@
  
  // Profile config
  type Profile struct {
@@ -92,6 +92,7 @@
 -	StoreFakeIP   bool
 +	BettboxTrafficProfile   string
 +	BettboxTrafficRetention int
++	BettboxBlockQUIC        string
 +	StoreSelected           bool
 +	StoreFakeIP             bool
  }
@@ -142,7 +143,7 @@
  }
  
  type RawCors struct {
-@@ -363,8 +367,10 @@
+@@ -364,8 +368,11 @@
  }
  
  type RawProfile struct {
@@ -150,6 +151,7 @@
 -	StoreFakeIP   bool `yaml:"store-fake-ip" json:"store-fake-ip"`
 +	BettboxTrafficProfile   string `yaml:"bettbox-traffic-profile" json:"bettbox-traffic-profile"`
 +	BettboxTrafficRetention int    `yaml:"bettbox-traffic-retention" json:"bettbox-traffic-retention"`
++	BettboxBlockQUIC        string `yaml:"bettbox-block-quic" json:"bettbox-block-quic"`
 +	StoreSelected           bool   `yaml:"store-selected" json:"store-selected"`
 +	StoreFakeIP             bool   `yaml:"store-fake-ip" json:"store-fake-ip"`
  }
@@ -165,7 +167,7 @@
  	elapsedTime := time.Since(startTime) / time.Millisecond                     // duration in ms
  	log.Infoln("Initial configuration complete, total time: %dms", elapsedTime) //Segment finished in xxm
  
-@@ -862,8 +871,10 @@
+@@ -863,8 +873,11 @@
  
  func parseProfile(cfg *RawConfig) (*Profile, error) {
  	return &Profile{
@@ -173,6 +175,7 @@
 -		StoreFakeIP:   cfg.Profile.StoreFakeIP,
 +		BettboxTrafficProfile:   cfg.Profile.BettboxTrafficProfile,
 +		BettboxTrafficRetention: cfg.Profile.BettboxTrafficRetention,
++		BettboxBlockQUIC:        cfg.Profile.BettboxBlockQUIC,
 +		StoreSelected:           cfg.Profile.StoreSelected,
 +		StoreFakeIP:             cfg.Profile.StoreFakeIP,
  	}, nil
@@ -263,10 +266,18 @@
  	if !c.Enable {
  		resolver.DefaultResolver = nil
  		resolver.DefaultHostMapper = nil
-@@ -439,6 +452,13 @@
+@@ -440,6 +454,21 @@
  
  func updateProfile(cfg *config.Config) {
  	profileCfg := cfg.Profile
++	switch profileCfg.BettboxBlockQUIC {
++	case "proxy":
++		tunnel.SetBlockQUIC(true, true)
++	case "all":
++		tunnel.SetBlockQUIC(true, false)
++	default:
++		tunnel.SetBlockQUIC(false, false)
++	}
 +	bettbox.InitTrafficStats(C.Path.HomeDir())
 +	options := bettbox.DefaultTrafficStatsOptions()
 +	options.Enable = profileCfg.BettboxTrafficProfile != ""
@@ -277,10 +288,11 @@
  
  	profile.StoreSelected.Store(profileCfg.StoreSelected)
  	if profileCfg.StoreSelected {
-@@ -534,6 +554,7 @@
+@@ -541,7 +570,8 @@
  	listener.Cleanup()
  	tproxy.CleanupTProxyIPTables()
  	resolver.StoreFakePoolState()
+ 	cachefile.FlushPendingFakeIP()
 +	bettbox.FlushTrafficStats()
  
  	log.Warnln("Mihomo shutting down")

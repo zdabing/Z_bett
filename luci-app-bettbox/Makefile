@@ -6,8 +6,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-bettbox
-PKG_VERSION:=1.20.3
-PKG_RELEASE:=3
+PKG_VERSION:=1.20.4
+PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Bettbox for OpenWrt contributors
 PKG_LICENSE:=GPL-3.0

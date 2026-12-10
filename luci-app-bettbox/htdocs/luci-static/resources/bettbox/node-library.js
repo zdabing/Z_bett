@@ -358,13 +358,16 @@ return baseclass.extend({
 			function populateLiveSuggestions() {
 				fetchRuntimeProxies().then(function(live) {
 					if (!box || !box.element.isConnected) return;
-					var libNames = nodes.filter(function(n) { return n.id !== node.id && n.name; }).map(function(n) { return n.name; });
-					var dialerOpts = uniqueStrings(libNames.concat(live.dialers));
+					var regularLib = nodes.filter(function(n) { return n.id !== node.id && n.name && !n.landing; }).map(function(n) { return n.name; });
+					var landingLib = nodes.filter(function(n) { return n.id !== node.id && n.name && n.landing; }).map(function(n) { return n.name; });
+					var libSet = Object.create(null);
+					regularLib.concat(landingLib).forEach(function(name) { libSet[name] = true; });
+					var dialerOpts = uniqueStrings(regularLib.concat(landingLib).concat(live.dialers));
 					var selectNodes = [
 						E('option', { value: '' }, '快速选择前置代理…'),
 						E('option', { value: '__clear__' }, '清空（直连）')
 					].concat(dialerOpts.map(function(name) {
-						return E('option', { value: name }, name);
+						return E('option', { value: name }, libSet[name] ? ('[节点库] ' + name) : name);
 					}));
 					dialerQuick.replaceChildren.apply(dialerQuick, selectNodes);
 

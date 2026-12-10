@@ -130,7 +130,7 @@ return baseclass.extend({
 		function section(title, children) { return E('section', { 'class': 'hub-form-section' }, [E('h3', {}, title)].concat(children)); }
 		function formatSetChip(raw) {
 			var s = String(raw || '').trim();
-			var m = s.match(/^(domain|ipcidr):(https?:\/\/\S+)$/i);
+			var m = s.match(/^(domain|ipcidr):((?:https?:\/\/|file:\/\/|\/)\S+)$/i);
 			if (!m) return s;
 			var clean = m[2].split('?')[0].split('#')[0];
 			var file = clean.split('/').pop() || clean;
@@ -300,7 +300,7 @@ return baseclass.extend({
 
 				if (isOpen) {
 					var name = input(route.name, 'text', { placeholder: '分流组名称' });
-					var sets = E('textarea', { 'class': 'field mono', rows: '2', placeholder: 'geosite:openai\ndomain:https://example.com/rules.mrs' });
+					var sets = E('textarea', { 'class': 'field mono', rows: '2', placeholder: 'geosite:openai\ndomain:https://example.com/rules.mrs\ndomain:file:///etc/bettbox/rules/custom.mrs' });
 					var target = E('select', { 'class': 'field' }, [E('option', { value: '' }, '建立独立策略组')].concat(catalog.targets.map(function(value) { return E('option', { value: value }, value); })));
 					target.value = route.target || '';
 					sets.value = (route.sets || []).join('\n');

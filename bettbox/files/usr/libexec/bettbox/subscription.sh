@@ -5,7 +5,7 @@
 . /usr/libexec/bettbox/common.sh
 umask 077
 
-DEFAULT_UA="clash.meta/v1.19.34"
+DEFAULT_UA="ClashMetaForAndroid/2.12.33 Bettbox/v1.20.4"
 NOW=$(date +%s)
 
 # parse "upload=1; download=2; total=3; expire=4" from raw header line

@@ -1,5 +1,13 @@
 # 更新日志
 
+## v2026.12.10 · 2026-12-10
+
+面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r22` 和 `luci-app-bettbox 1.20.4-r1`。
+
+- **完整同步上游 `appshubcc/Bettbox v1.20.4` 内核与补丁**：升级核心构建源码基线至 `v1.20.4`，纳入 Fake-IP 缓存批量落盘（`patch_fakeip_batch.go`，降低闪存 I/O）、TLS Session Cache 复用（`patch_session_cache.go`）、底层中继转发优化（`patch_relay.go`）及内核级精准 QUIC 阻断（`patch_block_quic.go`）；在 `120-traffic-history.patch` 与 `render.uc` 中接入 `profile.bettbox-block-quic`，并在 LuCI 设置页新增「QUIC 放行直连」开关及「自动测速间隔 / 延迟容差」覆写项。
+- **同步托管分流脚本、节点导入与默认订阅 UA**：同步精简版 `managed-routing.js`（保留绿联 NAS 直连与国内 DoH/Fake-IP 豁免、APNs 5223 推送直连与订阅节点 DNS 兜底）、`managed-routing.uc` 支持 `/etc/bettbox/rules/` 本地规则集且自动将自定义分流规则排在内置直连规则之前；新增 `nodes_import.go` 增强分享链接与 YAML 节点导入兼容性，节点库前置代理快捷选择优先展示常规库内节点；默认订阅拉取 UA 调整为 `ClashMetaForAndroid/2.12.33 Bettbox/v1.20.4`。
+- **GitHub Actions 自动清理旧版 Release**：新增 `.github/workflows/cleanup-releases.yml`（每周定时清理 + 支持 `dry_run` 手动触发）与 `.github/scripts/cleanup-releases.py`，并在 `build.yml` 发版成功后自动精简历史 Release 及对应标签，默认仅保留最新 3 个正式版本并始终保护 `latest`。
+
 ## v2026.12.08-r1 · 2026-12-08
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.34-r21` 和 `luci-app-bettbox 1.20.3-r3`。

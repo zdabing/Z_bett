@@ -12,7 +12,7 @@
 
 'use strict';
 
-import { readfile, writefile } from 'fs';
+import { readfile, readlink, writefile } from 'fs';
 import { cursor } from 'uci';
 import { device_access, device_fallback_rules, device_redir_spec } from '/usr/libexec/bettbox/device-access.uc';
 import { preserve_node_dns, check_dns, protect_real_ip, real_ip_domain, adapt_router_dns } from '/usr/libexec/bettbox/dns-policy.uc';
@@ -210,6 +210,11 @@ let geox_defaults = {
 	asn: BETT_RULES + '/GeoLite2-ASN.mmdb'
 };
 
+let quic_block = (uci('quic', 'block') == '1');
+let quic_bypass_direct = (uci('quic', 'bypass_direct') != '0');
+let core_link = readlink('/etc/bettbox/core/current');
+let external_core = (core_link != null && core_link != 'package');
+
 let patch = {
 	mode: uci('config', 'mode') ?? 'rule',
 	'log-level': uci('config', 'log_level') ?? 'info',
@@ -229,7 +234,8 @@ let patch = {
 		'store-selected': true,
 		'store-fake-ip': true,
 		'bettbox-traffic-profile': uci('config', 'traffic_history') == '1' ? sid ?? '' : '',
-		'bettbox-traffic-retention': num(uci('config', 'traffic_retention'), 7)
+		'bettbox-traffic-retention': num(uci('config', 'traffic_retention'), 7),
+		'bettbox-block-quic': quic_block ? (quic_bypass_direct ? 'proxy' : 'all') : 'off'
 	}
 };
 
@@ -365,12 +371,18 @@ for (let p in enabled_ports) {
 	push(prepend, 'AND,((DST-PORT,' + p + '),(IP-CIDR6,::1/128,no-resolve)),REJECT');
 }
 
-// QUIC block (exact upstream strings, lib/state.dart buildPatchParams)
+// QUIC block: bundled Bettbox v1.20.4 core handles kernel-level QUIC blocking
+// via profile.bettbox-block-quic (tunnel/patch_block_quic.go). Keep the rule
+// fallback only when running an external official Mihomo binary.
 let merge_members = sid != null ? uci(sid, 'merge_members') : null;
 let is_merged = type(merge_members) == 'array' ? length(merge_members) > 0 : length(merge_members ?? '') > 0;
 let is_managed = sid != null && (uci(sid, 'use_managed') == '1' || (is_merged && uci(sid, 'use_script') != '1'));
-if (uci('quic', 'block') == '1' && !is_managed)
-	push(prepend, 'AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
+if (quic_block && external_core) {
+	if (quic_bypass_direct && is_managed)
+		push(prepend, 'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((OR,((RULE-SET,cn),(RULE-SET,cn_ip,no-resolve)))))),REJECT');
+	else
+		push(prepend, 'AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
+}
 
 if (sid != null) {
 	let preset = uci(sid, 'rule_preset');
@@ -429,7 +441,7 @@ function format_shared_rule(r) {
 function resolve_shared_rules(base_cfg, rules, fallback) {
 	if (type(rules) != 'array' || length(rules) == 0)
 		return [];
-	let targets = { DIRECT: true, REJECT: true, 'REJECT-DROP': true, COMPATIBLE: true, PASS: true };
+	let targets = { DIRECT: true, REJECT: true, 'REJECT-DROP': true, COMPATIBLE: true, PASS: true, 'PASS-RULE': true };
 	for (let proxy in (base_cfg.proxies ?? [])) {
 		if (type(proxy?.name) == 'string' && length(proxy.name))
 			targets[proxy.name] = true;
@@ -591,6 +603,18 @@ function ensure_bettbox_rule_providers(cfg) {
 /* ---------- output ---------- */
 
 let final = merge(base, clean(patch));
+let test_interval = num(uci('config', 'test_interval'), 0);
+let test_tolerance = num(uci('config', 'test_tolerance'), 0);
+if ((test_interval > 0 || test_tolerance > 0) && type(final['proxy-groups']) == 'array') {
+	for (let g in final['proxy-groups']) {
+		if (type(g) != 'object') continue;
+		let gt = g.type;
+		if (gt == 'url-test' && test_tolerance > 0)
+			g.tolerance = test_tolerance;
+		if ((gt == 'url-test' || gt == 'fallback' || gt == 'load-balance') && test_interval > 0)
+			g.interval = test_interval;
+	}
+}
 let fallback_targets = { DIRECT: true, REJECT: true };
 for (let group in (final['proxy-groups'] ?? [])) fallback_targets[group.name] = true;
 for (let proxy in (final.proxies ?? [])) fallback_targets[proxy.name] = true;

@@ -1,0 +1,60 @@
+name: Cleanup old releases
+
+# 自动定期清理历史 Release 与对应版本标签，默认仅保留最新 3 个正式版本：
+# - 定时任务：每周日 UTC 20:00（北京时间每周一 04:00）自动执行
+# - 手动触发：支持自定义保留数量、是否同步删除标签、以及 dry_run 预览
+on:
+  schedule:
+    - cron: '0 20 * * 0'
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: Number of latest published releases to keep (minimum 1)
+        type: string
+        default: '3'
+      delete_tags:
+        description: Also delete Git tags of removed releases and older orphan version tags
+        type: boolean
+        default: true
+      dry_run:
+        description: Preview deletions without deleting anything
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cleanup-releases
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Keep latest releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts/cleanup-releases.py
+          sparse-checkout-cone-mode: false
+
+      - name: Prune old releases and version tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_KEEP: ${{ inputs.keep }}
+          INPUT_DELETE_TAGS: ${{ inputs.delete_tags }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          KEEP="${INPUT_KEEP:-3}"
+          ARGS=(--repository "$REPO" --keep "$KEEP")
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$INPUT_DELETE_TAGS" != "false" ]; then
+            ARGS+=(--delete-tags)
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          python3 .github/scripts/cleanup-releases.py "${ARGS[@]}"

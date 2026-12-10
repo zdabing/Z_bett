@@ -29,7 +29,8 @@ var SCHEMA = [
 	] },
 	{ category: 'network', section: 'dns', icon: 'globe', title: _('DNS 与分流增强'), opts: [
 		{ opt: 'listen', section: 'dns', kind: 'value', label: _('DNS 监听地址'), ph: '0.0.0.0:1053' },
-		{ opt: 'block', section: 'quic', kind: 'flag', label: _('禁用 QUIC'), sub: _('非托管订阅下注入 UDP:443 REJECT 前置规则') },
+		{ opt: 'block', section: 'quic', kind: 'flag', label: _('禁用 QUIC'), sub: _('内核级精准识别并拦截 QUIC 握手流量（全订阅生效）') },
+		{ opt: 'bypass_direct', section: 'quic', kind: 'flag', def: '1', label: _('QUIC 放行直连'), sub: _('禁用 QUIC 时自动放行 DIRECT 直连流量') },
 		{ opt: 'enabled', section: 'sniffer', kind: 'flag', label: _('启用流量嗅探') },
 		{ opt: 'override_destination', section: 'sniffer', kind: 'flag', label: 'override-destination', sub: _('用嗅探结果覆盖目标地址') },
 		{ opt: 'real_ip_domains', section: 'dns', kind: 'list-multi', label: _('真实 IP 域名（每行一个）'), ph: 'nas.example.com\n+.example.com', wide: true }
@@ -48,6 +49,8 @@ var SCHEMA = [
 		{ opt: 'external_controller', kind: 'value', label: _('控制 API 监听'), ph: '127.0.0.1:9097' },
 		{ opt: 'secret', kind: 'value', label: _('控制 API 密钥'), pass: true },
 		{ opt: 'test_url', kind: 'value', label: _('测延迟 URL'), ph: 'https://www.gstatic.com/generate_204' },
+		{ opt: 'test_interval', kind: 'value', label: _('自动测速间隔 (秒)'), ph: _('留空沿用订阅默认（如 600）') },
+		{ opt: 'test_tolerance', kind: 'value', label: _('延迟容差 (ms)'), ph: _('留空沿用订阅默认（如 50）') },
 		{ opt: 'geo_update_interval', kind: 'value', label: _('Geo 更新间隔 (小时)') },
 		{ opt: 'external_ui', kind: 'flag', label: _('内置面板 (zashboard)'), sub: _('在「设置 → 资源与维护」中安装') },
 		{ opt: 'geo_auto_update', kind: 'flag', label: _('自动更新 Geo'), sub: _('直连 GitHub 较慢或小内存路由建议关闭，改在「设置 → 资源与维护」手动更新') },
@@ -64,7 +67,7 @@ function fieldFor(cfg,o){
 	if(o.kind==='flag'){var on=value==null?o.def==='1':value==='1';control=E('button',{type:'button','class':'switch'+(on?'':' off'),role:'switch','aria-checked':String(on),'aria-label':o.label});control.checked=on;control.addEventListener('click',function(){control.checked=!control.checked;control.classList.toggle('off',!control.checked);control.setAttribute('aria-checked',String(control.checked));control.dispatchEvent(new Event('change',{bubbles:true}));});return control;}
 	if(o.kind==='list'){control=E('select',{'class':'field','aria-label':o.label},(o.list||[]).map(function(item){return E('option',{value:item[0]},item[1]||item[0]);}));control.value=value||o.list[0][0];return control;}
 	if(o.kind==='list-multi'){control=E('textarea',{'class':'field',rows:2,'aria-label':o.label,autocomplete:'off'});control.value=Array.isArray(value)?value.join('\n'):value||'';if(o.ph)control.placeholder=o.ph;return control;}
-	var numeric=/(?:port$|interval$|mtu$)/.test(o.opt);control=E('input',{'class':'field',type:o.pass?'password':numeric?'number':'text','aria-label':o.label,autocomplete:o.pass?'new-password':'off'});control.value=value==null?'':value;if(o.ph)control.placeholder=o.ph;if(numeric)control.min='0';return control;
+	var numeric=/(?:port$|interval$|mtu$|tolerance$)/.test(o.opt);control=E('input',{'class':'field',type:o.pass?'password':numeric?'number':'text','aria-label':o.label,autocomplete:o.pass?'new-password':'off'});control.value=value==null?'':value;if(o.ph)control.placeholder=o.ph;if(numeric)control.min='0';return control;
 }
 function readField(control,o){if(o.kind==='flag')return control.checked?'1':'0';if(o.kind==='list-multi')return control.value.split('\n').map(function(s){return s.trim();}).filter(Boolean);return control.value;}
 function watchField(control,o,changed){
