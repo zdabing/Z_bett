@@ -246,7 +246,8 @@ function enhanceSelect(sel) {
 		var spaceAbove = rect.top - 10;
 		var flipUp = spaceBelow < Math.min(mh, 220) && spaceAbove > spaceBelow;
 		var avail = Math.max(120, flipUp ? spaceAbove : spaceBelow);
-		menu.style.maxHeight = Math.min(280, avail) + 'px';
+		var searchable = sel.options.length >= 10 || sel.dataset.bbSearch === '1';
+		menu.style.maxHeight = Math.min(searchable ? 320 : 280, avail) + 'px';
 		mRect = menu.getBoundingClientRect();
 		mh = mRect.height || mh;
 		var top = flipUp ? Math.max(8, rect.top - 6 - mh) : Math.min(vh - mh - 8, rect.bottom + 6);
@@ -277,7 +278,7 @@ function enhanceSelect(sel) {
 		var start = activeIdx < 0 ? (delta > 0 ? -1 : 0) : activeIdx;
 		for (var step = 1; step <= len; step++) {
 			var next = (start + delta * step + len * len) % len;
-			if (!optionEls[next].disabled) { setHighlight(next); return; }
+			if (!optionEls[next].disabled && !optionEls[next].hidden) { setHighlight(next); return; }
 		}
 	}
 
@@ -320,8 +321,34 @@ function enhanceSelect(sel) {
 		menu = E('div', { 'class': 'bb-select-menu', id: id, role: 'listbox', 'aria-label': sel.getAttribute('aria-label') || '选项列表' });
 		optionEls = [];
 		var selectedIdx = sel.selectedIndex;
+		var searchable = sel.options.length >= 10 || sel.dataset.bbSearch === '1';
+		var searchInput = null, emptyEl = null, groups = [], lastGroup = null, currentGroup = null;
+		var listWrap = E('div', { 'class': 'bb-select-list' });
+		if (searchable) {
+			searchInput = E('input', {
+				type: 'search',
+				'class': 'bb-select-search',
+				placeholder: sel.dataset.bbSearchPlaceholder || '搜索选项…',
+				'aria-label': '搜索选项',
+				autocomplete: 'off'
+			});
+			menu.appendChild(E('div', { 'class': 'bb-select-search-wrap' }, [icon('search'), searchInput]));
+		}
 		for (var i = 0; i < sel.options.length; i++) {
 			(function(index, opt) {
+				var p = opt.parentNode;
+				var groupLabel = (p && p.nodeName === 'OPTGROUP' && p.label) ? p.label : '';
+				if (groupLabel !== lastGroup) {
+					lastGroup = groupLabel;
+					if (groupLabel) {
+						var header = E('div', { 'class': 'bb-select-group', role: 'presentation' }, groupLabel);
+						listWrap.appendChild(header);
+						currentGroup = { el: header, items: [] };
+						groups.push(currentGroup);
+					} else {
+						currentGroup = null;
+					}
+				}
 				var isSel = index === selectedIdx;
 				var item = E('button', {
 					type: 'button',
@@ -335,19 +362,63 @@ function enhanceSelect(sel) {
 					E('span', { 'class': 'bb-select-option-text' }, opt.textContent),
 					E('span', { 'class': 'bb-select-check', 'aria-hidden': 'true' }, icon('check'))
 				]);
-				item.addEventListener('pointerenter', function() { if (!item.disabled) setHighlight(index); });
+				item.addEventListener('pointerenter', function() { if (!item.disabled && !item.hidden) setHighlight(index); });
 				item.addEventListener('click', function(ev) { ev.preventDefault(); ev.stopPropagation(); selectIndex(index); });
-				menu.appendChild(item);
+				listWrap.appendChild(item);
 				optionEls.push(item);
+				if (currentGroup) currentGroup.items.push(item);
 			})(i, sel.options[i]);
 		}
+		if (searchable) {
+			emptyEl = E('div', { 'class': 'bb-select-empty', hidden: true }, '无匹配项');
+			listWrap.appendChild(emptyEl);
+			searchInput.addEventListener('input', function() {
+				var q = searchInput.value.trim().toLowerCase();
+				var visibleCount = 0, firstVisible = -1;
+				for (var idx = 0; idx < optionEls.length; idx++) {
+					var el = optionEls[idx];
+					var matched = !q || el.textContent.toLowerCase().indexOf(q) >= 0;
+					el.hidden = !matched;
+					if (matched) {
+						visibleCount++;
+						if (firstVisible < 0 && !el.disabled) firstVisible = idx;
+					}
+				}
+				for (var g = 0; g < groups.length; g++) {
+					var grp = groups[g];
+					var anyVis = false;
+					for (var m = 0; m < grp.items.length; m++) {
+						if (!grp.items[m].hidden) { anyVis = true; break; }
+					}
+					grp.el.hidden = !anyVis;
+				}
+				emptyEl.hidden = visibleCount > 0;
+				positionMenu();
+				if (activeIdx < 0 || !optionEls[activeIdx] || optionEls[activeIdx].hidden || optionEls[activeIdx].disabled) {
+					setHighlight(firstVisible);
+				}
+			});
+			searchInput.addEventListener('click', function(ev) { ev.stopPropagation(); });
+		}
+		menu.appendChild(listWrap);
 		var host = (typeof trigger.closest === 'function' && trigger.closest('dialog[open]')) || document.body;
 		host.appendChild(menu);
 		wrap.classList.add('is-open');
 		trigger.setAttribute('aria-expanded', 'true');
 		activeSelect = { sel: sel, close: close };
 		positionMenu();
-		setHighlight(selectedIdx >= 0 ? selectedIdx : 0);
+		var initIdx = -1;
+		if (selectedIdx >= 0 && optionEls[selectedIdx] && !optionEls[selectedIdx].disabled) {
+			initIdx = selectedIdx;
+		} else {
+			for (var ii = 0; ii < optionEls.length; ii++) {
+				if (!optionEls[ii].disabled) { initIdx = ii; break; }
+			}
+		}
+		setHighlight(initIdx);
+		if (searchInput && window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+			if (typeof searchInput.focus === 'function') searchInput.focus({ preventScroll: true });
+		}
 
 		onDocDown = function(ev) {
 			if (wrap.contains(ev.target) || (menu && menu.contains(ev.target))) return;
@@ -355,6 +426,7 @@ function enhanceSelect(sel) {
 		};
 		onDocKey = function(ev) {
 			if (!activeSelect || activeSelect.sel !== sel) return;
+			var inSearch = !!(searchInput && document.activeElement === searchInput);
 			if (ev.key === 'Escape') {
 				ev.preventDefault();
 				ev.stopPropagation();
@@ -364,21 +436,21 @@ function enhanceSelect(sel) {
 				ev.preventDefault(); moveHighlight(1);
 			} else if (ev.key === 'ArrowUp') {
 				ev.preventDefault(); moveHighlight(-1);
-			} else if (ev.key === 'Home') {
+			} else if (ev.key === 'Home' && !inSearch) {
 				ev.preventDefault();
-				for (var k = 0; k < optionEls.length; k++) { if (!optionEls[k].disabled) { setHighlight(k); break; } }
-			} else if (ev.key === 'End') {
+				for (var k = 0; k < optionEls.length; k++) { if (!optionEls[k].disabled && !optionEls[k].hidden) { setHighlight(k); break; } }
+			} else if (ev.key === 'End' && !inSearch) {
 				ev.preventDefault();
-				for (var j = optionEls.length - 1; j >= 0; j--) { if (!optionEls[j].disabled) { setHighlight(j); break; } }
-			} else if (ev.key === 'Enter' || ev.key === ' ') {
+				for (var j = optionEls.length - 1; j >= 0; j--) { if (!optionEls[j].disabled && !optionEls[j].hidden) { setHighlight(j); break; } }
+			} else if (ev.key === 'Enter' || (ev.key === ' ' && !inSearch)) {
 				ev.preventDefault();
-				if (activeIdx >= 0) selectIndex(activeIdx);
+				if (activeIdx >= 0 && optionEls[activeIdx] && !optionEls[activeIdx].hidden) selectIndex(activeIdx);
 			} else if (ev.key === 'Tab') {
 				closeActiveSelect(false);
 			}
 		};
 		onReposition = function(ev) {
-			if (menu && ev && ev.target && menu.contains(ev.target)) return;
+			if (menu && ev && ev.target && typeof Node !== 'undefined' && ev.target instanceof Node && menu.contains(ev.target)) return;
 			positionMenu();
 		};
 		document.addEventListener('pointerdown', onDocDown, true);
@@ -477,7 +549,7 @@ function mount(){
 	if(!link){
 		var guard=E('style',{id:'bettbox-fouc-guard'},'.bb-app{visibility:hidden}');
 		var reveal=function(){if(guard.parentNode)guard.remove();};
-		link=E('link',{id:'bettbox-ui-css',rel:'stylesheet',href:L.resource('bettbox/ui.css')+'?v=20261210-1'});
+		link=E('link',{id:'bettbox-ui-css',rel:'stylesheet',href:L.resource('bettbox/ui.css')+'?v=20261212-1'});
 		link.addEventListener('load',reveal,{once:true});
 		link.addEventListener('error',reveal,{once:true});
 		document.head.appendChild(guard);

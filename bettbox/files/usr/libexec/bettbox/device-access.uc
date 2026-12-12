@@ -195,28 +195,154 @@ export function lan_ipv6_prefixes(text) {
 	return join(', ', out);
 };
 
-// Saved independently of subscriptions, and applied only after business rules.
-export function device_fallback_rules(ctx, allowed) {
+function sort_by_prefix_desc(list) {
+	for (let i = 1; i < length(list); i++) {
+		let cur = list[i];
+		let j = i - 1;
+		while (j >= 0 && list[j].size < cur.size) {
+			list[j + 1] = list[j];
+			j--;
+		}
+		list[j + 1] = cur;
+	}
+}
+
+function src_clause(cidrs) {
+	if (length(cidrs) == 1)
+		return '(SRC-IP-CIDR,' + cidrs[0] + ')';
+	return '(OR,(' + join(',', map(cidrs, c => '(SRC-IP-CIDR,' + c + ')')) + '))';
+}
+
+// Saved independently of subscriptions; priority rules run before subscription rules
+// while fallback rules run right before MATCH/FINAL.
+export function device_routing_rules(ctx, allowed, opts) {
 	let saved = ctx.get('bettbox', 'config', 'device_fallbacks');
-	if (saved == null || saved == '') return [];
+	if (saved == null || saved == '')
+		return { priority: [], fallback: [], warnings: [] };
 	let rows = null;
 	try { rows = json(saved); } catch (e) { die('设备兜底策略格式无效\n'); }
-	if (type(rows) != 'array' || length(rows) > 64) die('设备兜底策略最多 64 项\n');
-	let entries = [], rules = [];
+	if (type(rows) != 'array' || length(rows) > 64)
+		die('设备兜底策略最多 64 项\n');
+
+	let seen_priority = {}, seen_fallback = {}, total_addrs = 0;
+	let priority_entries = [], fallback_entries = [];
+	let warnings = [], missing_warned = {};
+
 	for (let row in rows) {
 		if (type(row) != 'object' || type(row.addresses) != 'array' || !length(row.addresses) ||
-			type(row.target) != 'string') die('设备兜底策略需要设备地址和出口\n');
-		if (row.target != 'inherit' && (!(row.target in allowed) || match(row.target, /[,\r\n]/)))
-			die('设备兜底出口不存在于当前订阅：' + row.target + '\n');
+			type(row.target) != 'string')
+			die('设备兜底策略需要设备地址和出口\n');
+		let rmode = (row.mode == null || row.mode == '') ? 'fallback' : row.mode;
+		if (!(rmode in ['fallback', 'overseas', 'global']))
+			die('设备分流模式无效：' + rmode + '\n');
+		if (!length(trim(row.target)) || match(row.target, /[,\r\n]/))
+			die('设备分流出口名称无效\n');
+
+		let target_missing = (row.target != 'inherit' && !(row.target in allowed));
+		if (target_missing && !missing_warned[row.target]) {
+			missing_warned[row.target] = true;
+			push(warnings, '设备分流出口「' + row.target + '」不存在于当前订阅，已跳过对应设备规则');
+		}
+
 		for (let address in row.addresses) {
 			let item = prefix(address);
-			if (item == null) die('设备兜底 IP 或网段无效：' + address + '\n');
-			for (let old in entries)
-				if (contains(old, item) || contains(item, old)) die('设备兜底地址重复或网段重叠：' + address + '\n');
-			push(entries, item);
-			if (length(entries) > 256) die('设备兜底地址最多 256 项\n');
-			if (row.target != 'inherit') push(rules, 'SRC-IP-CIDR,' + item.address + ',' + row.target);
+			if (item == null)
+				die('设备兜底 IP 或网段无效：' + address + '\n');
+			total_addrs++;
+			if (total_addrs > 256)
+				die('设备兜底地址最多 256 项\n');
+			if (rmode == 'fallback') {
+				if (seen_fallback[item.address])
+					die('设备分流地址重复：' + address + '\n');
+				seen_fallback[item.address] = true;
+			} else {
+				if (seen_priority[item.address])
+					die('设备分流地址重复：' + address + '\n');
+				seen_priority[item.address] = true;
+			}
+			if (row.target != 'inherit' && !target_missing) {
+				let entry = { address: item.address, size: item.size, mode: rmode, target: row.target };
+				if (rmode == 'fallback') push(fallback_entries, entry);
+				else push(priority_entries, entry);
+			}
 		}
 	}
-	return rules;
+
+	sort_by_prefix_desc(priority_entries);
+	sort_by_prefix_desc(fallback_entries);
+
+	let priority = [], fallback = [];
+	if (length(priority_entries) > 0) {
+		let cfg = type(opts) == 'object' ? opts : {};
+		let private_set = cfg.private_set ?? 'private_bettbox';
+		let private_ip_set = cfg.private_ip_set ?? 'private_ip_bettbox';
+		let direct_target = cfg.direct_target ?? 'DIRECT';
+		let cn_terms = (type(cfg.cn_terms) == 'array' && length(cfg.cn_terms) > 0)
+			? cfg.cn_terms
+			: [ '(RULE-SET,geolocation-cn_bettbox)', '(RULE-SET,cn_ip_bettbox,no-resolve)' ];
+		let ads_set = cfg.ads_set;
+		let ads_target = cfg.ads_target ?? '';
+
+		let all_priority_cidrs = [], seen_all = {};
+		for (let entry in priority_entries) {
+			if (!seen_all[entry.address]) {
+				seen_all[entry.address] = true;
+				push(all_priority_cidrs, entry.address);
+			}
+		}
+
+		if (length(all_priority_cidrs) > 0) {
+			push(priority, 'AND,(' + src_clause(all_priority_cidrs) + ',(OR,((RULE-SET,' + private_set + '),(RULE-SET,' + private_ip_set + ',no-resolve)))),DIRECT');
+			let cn_cond = length(cn_terms) == 1 ? cn_terms[0] : '(OR,(' + join(',', cn_terms) + '))';
+			let idx = 0;
+			while (idx < length(priority_entries)) {
+				if (priority_entries[idx].mode == 'global') {
+					push(priority, 'SRC-IP-CIDR,' + priority_entries[idx].address + ',' + priority_entries[idx].target);
+					idx++;
+					continue;
+				}
+				let run = [], run_cidrs = [], seen_run = {}, ads_cidrs = [], seen_ads = {};
+				while (idx < length(priority_entries) && priority_entries[idx].mode == 'overseas') {
+					let entry = priority_entries[idx];
+					push(run, entry);
+					if (!seen_run[entry.address]) {
+						seen_run[entry.address] = true;
+						push(run_cidrs, entry.address);
+					}
+					if (entry.target != 'REJECT' && !seen_ads[entry.address]) {
+						seen_ads[entry.address] = true;
+						push(ads_cidrs, entry.address);
+					}
+					idx++;
+				}
+				if (length(run_cidrs) > 0)
+					push(priority, 'AND,(' + src_clause(run_cidrs) + ',' + cn_cond + '),' + direct_target);
+				if (ads_set != null && length(ads_target) > 0) {
+					if (length(ads_cidrs) > 0)
+						push(priority, 'AND,(' + src_clause(ads_cidrs) + ',(RULE-SET,' + ads_set + ')),' + ads_target);
+					for (let entry in run)
+						push(priority, 'SRC-IP-CIDR,' + entry.address + ',' + entry.target);
+				} else if (ads_set != null) {
+					for (let entry in run) {
+						if (entry.target != 'REJECT')
+							push(priority, 'AND,((SRC-IP-CIDR,' + entry.address + '),(NOT,((RULE-SET,' + ads_set + ')))),' + entry.target);
+						else
+							push(priority, 'SRC-IP-CIDR,' + entry.address + ',' + entry.target);
+					}
+				} else {
+					for (let entry in run)
+						push(priority, 'SRC-IP-CIDR,' + entry.address + ',' + entry.target);
+				}
+			}
+		}
+	}
+
+	for (let entry in fallback_entries)
+		push(fallback, 'SRC-IP-CIDR,' + entry.address + ',' + entry.target);
+
+	return { priority: priority, fallback: fallback, warnings: warnings };
+};
+
+export function device_fallback_rules(ctx, allowed) {
+	return device_routing_rules(ctx, allowed, null).fallback;
 };

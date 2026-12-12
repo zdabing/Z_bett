@@ -60,6 +60,8 @@ function parseList(val) {
 function create(opts) {
 	var cfg = opts.config || {};
 	var groupNames = Array.isArray(opts.groupNames) ? opts.groupNames.slice() : [];
+	var nodeNames = Array.isArray(opts.nodeNames) ? opts.nodeNames.slice() : [];
+	var targetsLoaded = !!opts.targetsLoaded;
 	var onChange = typeof opts.onChange === 'function' ? opts.onChange : function() {};
 
 	var rawControlEnabled = cfg.device_control_enabled;
@@ -71,7 +73,8 @@ function create(opts) {
 	try {
 		rawFallbacks = JSON.parse(cfg.device_fallbacks || '[]');
 		if (!Array.isArray(rawFallbacks) || rawFallbacks.length > 64 || rawFallbacks.some(function(row) {
-			return !row || !Array.isArray(row.addresses) || row.addresses.some(function(ip) { return typeof ip !== 'string'; }) || typeof row.target !== 'string';
+			return !row || !Array.isArray(row.addresses) || row.addresses.some(function(ip) { return typeof ip !== 'string'; }) ||
+				typeof row.target !== 'string' || (row.mode != null && ['fallback', 'overseas', 'global'].indexOf(row.mode) < 0);
 		})) throw new Error();
 	} catch (_) {
 		rawFallbacks = [];
@@ -99,8 +102,29 @@ function create(opts) {
 	var disabled = false;
 	var searchQuery = '';
 
+	function needsTarget(act) {
+		return act === 'proxy_overseas' || act === 'proxy_global' || act === 'rule_group';
+	}
+
+	function needsDeviceIp(act) {
+		return needsTarget(act) || act === 'rule_direct';
+	}
+
 	function defaultGroupTarget() {
-		return groupNames.length ? groupNames[0] : 'DIRECT';
+		return groupNames[0] || nodeNames[0] || 'DIRECT';
+	}
+
+	function isKnownTarget(t) {
+		return t === 'DIRECT' || t === 'REJECT' || t === 'inherit' ||
+			groupNames.indexOf(t) >= 0 || nodeNames.indexOf(t) >= 0;
+	}
+
+	function actionFromFallback(fb) {
+		var t = fb.target || 'inherit';
+		var m = fb.mode || 'fallback';
+		if (m === 'overseas') return t === 'DIRECT' ? 'rule_direct' : 'proxy_overseas';
+		if (m === 'global') return t === 'DIRECT' ? 'rule_direct' : 'proxy_global';
+		return t === 'DIRECT' ? 'rule_direct' : (t === 'inherit' ? 'rule_global' : 'rule_group');
 	}
 
 	function initFromSaved() {
@@ -115,6 +139,7 @@ function create(opts) {
 		});
 		rawFallbacks.forEach(function(fb) {
 			var target = fb.target || 'inherit';
+			var rmode = fb.mode || 'fallback';
 			var addresses = Array.isArray(fb.addresses) ? fb.addresses.filter(Boolean) : [];
 			var remaining = [];
 			addresses.forEach(function(addr) {
@@ -122,12 +147,12 @@ function create(opts) {
 				var bare = clean.replace(/\/32$/, '');
 				var mac = !isCidrPrefix(clean) ? macByIp[bare] : null;
 				if (mac) {
-					var act = target === 'DIRECT' ? 'rule_direct' : (target === 'inherit' ? 'rule_global' : 'rule_group');
+					var act = actionFromFallback(fb);
 					if (!map[mac]) {
-						map[mac] = { mac: mac, action: act, target: act === 'rule_group' ? target : defaultGroupTarget(), savedIp: bare };
+						map[mac] = { mac: mac, action: act, target: needsTarget(act) ? target : defaultGroupTarget(), savedIp: bare };
 					} else if (map[mac].action !== 'bypass') {
 						map[mac].action = act;
-						if (act === 'rule_group') map[mac].target = target;
+						if (needsTarget(act)) map[mac].target = target;
 						map[mac].savedIp = bare;
 					}
 				} else {
@@ -135,7 +160,7 @@ function create(opts) {
 				}
 			});
 			if (remaining.length) {
-				state.advFallbacks.push({ addresses: remaining, target: target });
+				state.advFallbacks.push({ addresses: remaining, mode: rmode, target: target });
 			}
 		});
 		state.rows = Object.keys(map).map(function(k) { return map[k]; });
@@ -151,14 +176,14 @@ function create(opts) {
 				var bare = clean.replace(/\/32$/, '');
 				var mac = !isCidrPrefix(clean) ? macByIp[bare] : null;
 				if (mac) {
-					var act = fb.target === 'DIRECT' ? 'rule_direct' : (fb.target === 'inherit' ? 'rule_global' : 'rule_group');
+					var act = actionFromFallback(fb);
 					var existing = state.rows.find(function(r) { return r.mac === mac; });
 					if (!existing) {
-						state.rows.push({ mac: mac, action: act, target: act === 'rule_group' ? fb.target : defaultGroupTarget(), savedIp: bare });
+						state.rows.push({ mac: mac, action: act, target: needsTarget(act) ? fb.target : defaultGroupTarget(), savedIp: bare });
 						merged = true;
 					} else if (existing.action !== 'bypass') {
 						existing.action = act;
-						if (act === 'rule_group') existing.target = fb.target;
+						if (needsTarget(act)) existing.target = fb.target;
 						existing.savedIp = bare;
 						merged = true;
 					} else {
@@ -168,7 +193,7 @@ function create(opts) {
 					remaining.push(clean);
 				}
 			});
-			if (remaining.length) nextAdv.push({ addresses: remaining, target: fb.target });
+			if (remaining.length) nextAdv.push({ addresses: remaining, mode: fb.mode || 'fallback', target: fb.target });
 		});
 		if (merged) state.advFallbacks = nextAdv;
 		return merged;
@@ -205,14 +230,19 @@ function create(opts) {
 		if (isDockerMac(row.mac)) return { tone: 'warn', text: '02:42 开头，多为 Docker 地址' };
 		if (isLocalRandomMac(row.mac)) return { tone: 'warn', text: '私有 Wi-Fi 地址，MAC 可能变化' };
 		if (row.action === 'bypass') return { tone: 'muted', text: 'DNS 已自动改用真实解析' };
-		if ((row.action === 'rule_direct' || row.action === 'rule_group') && !ip) {
-			return { tone: 'warn', text: '设备离线且无 IP，兜底规则暂无法生效' };
+		if (needsDeviceIp(row.action) && !ip) {
+			return { tone: 'warn', text: '设备离线且无 IP，指定出口暂无法生效' };
 		}
-		if ((row.action === 'rule_direct' || row.action === 'rule_group') && h && !isStatic) {
+		if (needsTarget(row.action) && targetsLoaded && !isKnownTarget(row.target)) {
+			return { tone: 'warn', text: '当前订阅无出口「' + row.target + '」，请重选' };
+		}
+		if (needsDeviceIp(row.action) && h && !isStatic) {
 			return { tone: 'warn', text: '动态 IP，建议设为静态租约以固定出口' };
 		}
-		if (row.action === 'rule_direct') return { tone: 'muted', text: '先匹配订阅规则，没命中再直连' };
-		if (row.action === 'rule_group') return { tone: 'muted', text: '先匹配订阅规则，没命中走所选出口' };
+		if (row.action === 'proxy_overseas') return { tone: 'muted', text: '国内与内网直连，所有外网走所选出口' };
+		if (row.action === 'proxy_global') return { tone: 'muted', text: '仅内网直连，国内外流量均走所选出口' };
+		if (row.action === 'rule_direct') return { tone: 'muted', text: '先匹配订阅规则，未命中兜底直连' };
+		if (row.action === 'rule_group') return { tone: 'muted', text: '先匹配订阅规则，仅兜底走所选出口' };
 		return { tone: 'muted', text: '进入规则分流，兜底跟随全局' };
 	}
 
@@ -230,19 +260,26 @@ function create(opts) {
 			} else {
 				if (row.action !== 'bypass') macs.push(row.mac);
 			}
-			if (row.action === 'rule_direct' || row.action === 'rule_group') {
+			if (needsDeviceIp(row.action)) {
 				var ip = resolvedIp(row);
 				if (ip) {
-					fallbacks.push({
+					var item = {
 						addresses: [ip],
-						target: row.action === 'rule_direct' ? 'DIRECT' : (row.target || 'DIRECT')
-					});
+						target: row.action === 'rule_direct' ? 'DIRECT' : (row.target || defaultGroupTarget())
+					};
+					if (row.action === 'proxy_overseas') item.mode = 'overseas';
+					else if (row.action === 'proxy_global') item.mode = 'global';
+					fallbacks.push(item);
 				}
 			}
 		});
 		state.advFallbacks.forEach(function(fb) {
 			var addrs = (fb.addresses || []).map(function(a) { return String(a || '').trim(); }).filter(Boolean);
-			if (addrs.length) fallbacks.push({ addresses: addrs, target: fb.target || 'inherit' });
+			if (addrs.length) {
+				var item = { addresses: addrs, target: fb.target || 'inherit' };
+				if (fb.mode === 'overseas' || fb.mode === 'global') item.mode = fb.mode;
+				fallbacks.push(item);
+			}
 		});
 
 		var advIps = Array.from(new Set(state.advIps.map(function(s) { return String(s || '').trim(); }).filter(Boolean)));
@@ -265,7 +302,7 @@ function create(opts) {
 		return JSON.stringify({
 			enabled: state.enabled,
 			defaultPolicy: state.defaultPolicy,
-			rows: state.rows.map(function(r) { return [r.mac, r.action, r.action === 'rule_group' ? r.target : '', r.savedIp || '']; }),
+			rows: state.rows.map(function(r) { return [r.mac, r.action, needsTarget(r.action) ? r.target : '', r.savedIp || '']; }),
 			advIps: state.advIps,
 			advFallbacks: state.advFallbacks
 		});
@@ -289,13 +326,17 @@ function create(opts) {
 		state.rows.forEach(function(row) {
 			if (!isMac(row.mac)) throw new Error('设备 MAC 地址无效：' + row.mac);
 			macs.push(row.mac);
-			if (row.action === 'rule_direct' || row.action === 'rule_group') {
+			if (needsDeviceIp(row.action)) {
 				var ip = resolvedIp(row);
-				if (!ip) throw new Error('设备「' + displayName(row.mac) + ' (' + row.mac + ')」当前离线且无已知 IP，无法生成兜底分流规则；请先上线或改为「完全不走代理」。');
+				if (!ip) throw new Error('设备「' + displayName(row.mac) + ' (' + row.mac + ')」当前离线且无已知 IP，无法生成分流规则；请先上线或改为「完全不走代理」。');
 				if (!validateIpOrCidr(ip)) throw new Error('设备 IP 地址无效：' + ip);
-				if (seenFb[ip]) throw new Error('兜底策略 IP 地址重复：' + ip);
+				if (seenFb[ip]) throw new Error('设备分流 IP 地址重复：' + ip);
 				seenFb[ip] = true;
 				allFbAddrs.push(ip);
+			}
+			if (needsTarget(row.action)) {
+				if (!row.target || !String(row.target).trim()) throw new Error('请为设备「' + displayName(row.mac) + '」选择指定出口');
+				if (/[,\r\n]/.test(row.target)) throw new Error('所选出口名称包含逗号，无法生成分流规则：' + row.target);
 			}
 		});
 		if (macs.length > 256) throw new Error('设备列表最多 256 台');
@@ -304,15 +345,18 @@ function create(opts) {
 		});
 		if (state.advIps.length > 256) throw new Error('高级 IP 列表最多 256 项');
 		state.advFallbacks.forEach(function(fb) {
-			if (!fb.addresses || !fb.addresses.length) throw new Error('高级网段兜底策略需要填写 IP 或网段');
+			if (!fb.addresses || !fb.addresses.length) throw new Error('高级网段分流规则需要填写 IP 或网段');
+			if (fb.mode && ['fallback', 'overseas', 'global'].indexOf(fb.mode) < 0) throw new Error('高级网段分流模式无效');
+			if (!fb.target || !String(fb.target).trim()) throw new Error('请为高级网段规则选择出口');
+			if (/[,\r\n]/.test(fb.target)) throw new Error('所选出口名称包含逗号，无法生成分流规则：' + fb.target);
 			fb.addresses.forEach(function(ip) {
-				if (!validateIpOrCidr(ip)) throw new Error('高级兜底 IP 或网段无效：' + ip);
-				if (seenFb[ip]) throw new Error('兜底策略 IP 地址重复：' + ip);
+				if (!validateIpOrCidr(ip)) throw new Error('高级分流 IP 或网段无效：' + ip);
+				if (seenFb[ip]) throw new Error('设备分流 IP 地址重复：' + ip);
 				seenFb[ip] = true;
 				allFbAddrs.push(ip);
 			});
 		});
-		if (allFbAddrs.length > 256) throw new Error('兜底策略 IP 地址总数最多 256 项');
+		if (allFbAddrs.length > 256) throw new Error('设备分流 IP 地址总数最多 256 项');
 	}
 
 	/* ---------- DOM Construction ---------- */
@@ -364,7 +408,7 @@ function create(opts) {
 
 	var guideBanner = E('div', { 'class': 'bb-dev-guide' }, [
 		E('strong', {}, '怎么选：'),
-		document.createTextNode('想让设备彻底不受代理影响、也不拖慢路由器，选「完全不走代理」，这类设备会自动使用真实 DNS，不会拿到 198.18.x.x 的假 IP。其余选项的流量仍会先进入 mihomo（TCP 走内核重定向加速，UDP 走 TUN）。')
+		document.createTextNode('想让设备彻底不受代理影响，选「完全不走代理」（自动走真实 DNS）；想让指定设备外网直接改走某个策略组或单节点，选「外网走指定出口（国内直连）」。其余选项流量仍会先进入 mihomo。')
 	]);
 
 	var errorBanner = E('div', { 'class': 'bb-dev-warn-banner', hidden: !fallbackParseError }, fallbackParseError);
@@ -418,8 +462,8 @@ function create(opts) {
 	}, 'small', 'plus');
 	var advIpList = E('div', { 'class': 'bb-dev-adv-chips' });
 	var advFbList = E('div', { 'class': 'bb-dev-adv-fbs' });
-	var advFbAddBtn = UI.button('添加网段兜底规则', function() {
-		state.advFallbacks.push({ addresses: [''], target: 'DIRECT' });
+	var advFbAddBtn = UI.button('添加 IP / 网段规则', function() {
+		state.advFallbacks.push({ addresses: [''], mode: 'overseas', target: defaultGroupTarget() });
 		paint();
 		onChange();
 	}, 'small', 'plus');
@@ -438,7 +482,7 @@ function create(opts) {
 				advIpList
 			]),
 			E('div', { 'class': 'bb-dev-adv-block' }, [
-				E('div', { 'class': 'bb-dev-adv-label' }, '按网段指定兜底出口（进入 mihomo 规则后生效）'),
+				E('div', { 'class': 'bb-dev-adv-label' }, '按 IP / 网段指定出口（进入 mihomo 规则后生效）'),
 				advFbList,
 				advFbAddBtn
 			])
@@ -480,17 +524,63 @@ function create(opts) {
 
 	/* ---------- Add Device Modal ---------- */
 
+	function buildTargetSelect(currentTarget, ariaLabel, includeBuiltin, cls) {
+		var children = [];
+		if (currentTarget && !isKnownTarget(currentTarget)) {
+			children.push(E('optgroup', { label: '已保存出口' }, [
+				E('option', { value: currentTarget }, currentTarget + (targetsLoaded ? '（当前订阅不存在）' : '（已保存）'))
+			]));
+		}
+		if (includeBuiltin) {
+			children.push(E('optgroup', { label: '基础策略' }, [
+				E('option', { value: 'DIRECT' }, '直连 (DIRECT)'),
+				E('option', { value: 'inherit' }, '跟随全局'),
+				E('option', { value: 'REJECT' }, '拒绝连接 (REJECT)')
+			]));
+		}
+		if (groupNames.length) {
+			children.push(E('optgroup', { label: '策略组' }, groupNames.map(function(name) {
+				return E('option', { value: name }, name);
+			})));
+		}
+		if (nodeNames.length) {
+			children.push(E('optgroup', { label: '单节点' }, nodeNames.map(function(name) {
+				return E('option', { value: name }, name);
+			})));
+		}
+		if (!includeBuiltin) {
+			children.push(E('optgroup', { label: '内置策略' }, [
+				E('option', { value: 'REJECT' }, '拒绝连接 (REJECT)')
+			]));
+		}
+		var sel = E('select', { 'class': cls || 'field', 'aria-label': ariaLabel || '指定出口' }, children);
+		sel.dataset.bbSearchPlaceholder = '搜索策略组或节点…';
+		if (currentTarget) sel.value = currentTarget;
+		if (!sel.value && sel.options.length) sel.value = sel.options[0].value;
+		return sel;
+	}
+
 	function openAddModal() {
 		if (disabled) return;
 		loadHosts();
 		var modalSearch = E('input', { type: 'search', 'class': 'field', placeholder: '搜索设备名称、IP 或输入 MAC 地址（如 aa:bb:cc:dd:ee:ff）', autocomplete: 'off' });
 		var actionSel = E('select', { 'class': 'field', 'aria-label': '添加后的默认处理方式' }, [
+			E('option', { value: 'proxy_overseas' }, '外网走指定出口（国内直连）'),
+			E('option', { value: 'proxy_global' }, '全局走指定出口（仅内网直连）'),
 			E('option', { value: 'bypass' }, '完全不走代理（内核放行）'),
-			E('option', { value: 'rule_direct' }, '进入规则，未命中走直连'),
-			E('option', { value: 'rule_group' }, '进入规则，未命中走指定节点'),
+			E('option', { value: 'rule_direct' }, '进入规则，兜底走直连'),
+			E('option', { value: 'rule_group' }, '进入规则，兜底走指定出口'),
 			E('option', { value: 'rule_global' }, '进入规则，跟随全局')
 		]);
-		actionSel.value = state.defaultPolicy === 'bypass' ? 'rule_global' : 'bypass';
+		actionSel.value = state.defaultPolicy === 'bypass'
+			? 'rule_global'
+			: ((groupNames.length || nodeNames.length) ? 'proxy_overseas' : 'bypass');
+		var modalTargetSel = buildTargetSelect(defaultGroupTarget(), '指定出口', false);
+		var modalTargetField = UI.field('指定出口（策略组或单节点）', modalTargetSel);
+		modalTargetField.hidden = !needsTarget(actionSel.value);
+		actionSel.addEventListener('change', function() {
+			modalTargetField.hidden = !needsTarget(actionSel.value);
+		});
 		var candidateList = E('div', { 'class': 'bb-dev-modal-list' });
 		var manualErr = E('div', { 'class': 'bb-dev-modal-err', hidden: true });
 		var picked = {};
@@ -505,6 +595,7 @@ function create(opts) {
 				return;
 			}
 			var act = actionSel.value;
+			var chosenTarget = needsTarget(act) ? (modalTargetSel.value || defaultGroupTarget()) : defaultGroupTarget();
 			var added = false;
 			macs.forEach(function(mac) {
 				if (state.rows.some(function(r) { return r.mac === mac; })) return;
@@ -512,7 +603,7 @@ function create(opts) {
 				state.rows.push({
 					mac: mac,
 					action: act,
-					target: defaultGroupTarget(),
+					target: chosenTarget,
 					savedIp: (h && h.ipv4) || ''
 				});
 				added = true;
@@ -583,6 +674,7 @@ function create(opts) {
 
 		UI.modal('添加设备', [
 			UI.field('处理方式', actionSel),
+			modalTargetField,
 			UI.field('选择局域网设备或输入 MAC', modalSearch),
 			candidateList,
 			manualErr
@@ -593,15 +685,6 @@ function create(opts) {
 	}
 
 	/* ---------- Render ---------- */
-
-	function targetChoices(currentTarget) {
-		var list = groupNames.map(function(name) { return [name, name]; });
-		list.push(['REJECT', '拒绝连接 (REJECT)']);
-		if (currentTarget && currentTarget !== 'DIRECT' && currentTarget !== 'inherit' && !list.some(function(item) { return item[0] === currentTarget; })) {
-			list.unshift([currentTarget, currentTarget + '（已保存）']);
-		}
-		return list;
-	}
 
 	function paintRows() {
 		tableRowsHost.replaceChildren();
@@ -643,43 +726,50 @@ function create(opts) {
 			}
 
 			var actionSel = E('select', { 'class': 'field bb-dev-action-sel', 'aria-label': name + ' 的处理方式' }, [
+				E('option', { value: 'proxy_overseas' }, '外网走指定出口（国内直连）'),
+				E('option', { value: 'proxy_global' }, '全局走指定出口（仅内网直连）'),
 				E('option', { value: 'bypass' }, '完全不走代理'),
-				E('option', { value: 'rule_direct' }, '进入规则，未命中走直连'),
-				E('option', { value: 'rule_group' }, '进入规则，未命中走指定节点'),
+				E('option', { value: 'rule_direct' }, '进入规则，兜底走直连'),
+				E('option', { value: 'rule_group' }, '进入规则，兜底走指定出口'),
 				E('option', { value: 'rule_global' }, '进入规则，跟随全局')
 			]);
 			actionSel.value = row.action;
 			actionSel.disabled = disabled || !state.enabled;
 			actionSel.addEventListener('change', function() {
 				row.action = actionSel.value;
-				if (row.action === 'rule_group' && (!row.target || row.target === 'DIRECT' || row.target === 'inherit')) {
+				if (needsTarget(row.action) && (!row.target || row.target === 'DIRECT' || row.target === 'inherit')) {
 					row.target = defaultGroupTarget();
 				}
 				paint();
 				onChange();
 			});
 
+			var isBypass = row.action === 'bypass';
+			var isPinned = row.action === 'proxy_overseas' || row.action === 'proxy_global';
+			var pathClass = isBypass ? 'is-bypass' : (isPinned ? 'is-pinned' : 'is-proxy');
+			var pathText = isBypass ? '不经过 mihomo' : (isPinned ? '优先指定出口' : '经过 mihomo');
+			var pathBadge = E('span', { 'class': 'bb-dev-path-tag ' + pathClass }, pathText);
+			var hintHost = E('div', { 'class': 'bb-dev-col-hint' });
+			function syncHint() {
+				var hint = hintFor(row);
+				hintHost.replaceChildren(hint.tone === 'warn'
+					? E('span', { 'class': 'bb-dev-hint-tag' }, hint.text)
+					: E('span', { 'class': 'bb-dev-hint-text' }, hint.text));
+			}
+			syncHint();
+
 			var actionCellItems = [actionSel];
-			if (row.action === 'rule_group') {
-				var targetSel = E('select', { 'class': 'field bb-dev-target-sel', 'aria-label': name + ' 的兜底出口' }, targetChoices(row.target).map(function(item) {
-					return E('option', { value: item[0] }, item[1]);
-				}));
-				targetSel.value = row.target || defaultGroupTarget();
+			if (needsTarget(row.action)) {
+				var targetSel = buildTargetSelect(row.target || defaultGroupTarget(), name + ' 的指定出口', false, 'field bb-dev-target-sel');
 				targetSel.disabled = disabled || !state.enabled;
 				targetSel.addEventListener('change', function() {
 					row.target = targetSel.value;
+					syncHint();
 					paintKpis();
 					onChange();
 				});
 				actionCellItems.push(targetSel);
 			}
-
-			var isBypass = row.action === 'bypass';
-			var pathBadge = E('span', { 'class': 'bb-dev-path-tag ' + (isBypass ? 'is-bypass' : 'is-proxy') }, isBypass ? '不经过 mihomo' : '经过 mihomo');
-			var hint = hintFor(row);
-			var hintEl = hint.tone === 'warn'
-				? E('span', { 'class': 'bb-dev-hint-tag' }, hint.text)
-				: E('span', { 'class': 'bb-dev-hint-text' }, hint.text);
 
 			var rmBtn = E('button', { type: 'button', 'class': 'btn text small bb-dev-rm', 'aria-label': '移除 ' + name, disabled: (disabled || !state.enabled) ? true : null }, '移除');
 			rmBtn.addEventListener('click', function() {
@@ -696,7 +786,7 @@ function create(opts) {
 				E('div', { 'class': 'bb-dev-col-ip' }, ipCellChildren),
 				E('div', { 'class': 'bb-dev-col-action' }, actionCellItems),
 				E('div', { 'class': 'bb-dev-col-path' }, [pathBadge]),
-				E('div', { 'class': 'bb-dev-col-hint' }, [hintEl]),
+				hintHost,
 				E('div', { 'class': 'bb-dev-col-rm' }, [rmBtn])
 			]));
 		});
@@ -723,10 +813,15 @@ function create(opts) {
 				fb.addresses = ipInp.value.trim() ? ipInp.value.trim().split(/[\s,]+/).filter(Boolean) : [];
 				onChange();
 			});
-			var choices = [['inherit', '跟随全局'], ['DIRECT', '直连 (DIRECT)'], ['REJECT', '拒绝连接 (REJECT)']].concat(groupNames.map(function(n) { return [n, n]; }));
-			if (fb.target && !choices.some(function(c) { return c[0] === fb.target; })) choices.push([fb.target, fb.target + '（已保存）']);
-			var tSel = E('select', { 'class': 'field', 'aria-label': '网段兜底出口', disabled: (disabled || !state.enabled) ? true : null }, choices.map(function(c) { return E('option', { value: c[0] }, c[1]); }));
-			tSel.value = fb.target || 'DIRECT';
+			var mSel = E('select', { 'class': 'field', 'aria-label': '网段分流模式', disabled: (disabled || !state.enabled) ? true : null }, [
+				E('option', { value: 'overseas' }, '外网走指定出口（国内直连）'),
+				E('option', { value: 'global' }, '全局走指定出口（仅内网直连）'),
+				E('option', { value: 'fallback' }, '进入规则，兜底走指定出口')
+			]);
+			mSel.value = fb.mode || 'fallback';
+			mSel.addEventListener('change', function() { fb.mode = mSel.value; onChange(); });
+			var tSel = buildTargetSelect(fb.target || defaultGroupTarget(), '网段出口', true);
+			tSel.disabled = disabled || !state.enabled;
 			tSel.addEventListener('change', function() { fb.target = tSel.value; onChange(); });
 			var rm = UI.button('移除', function() {
 				state.advFallbacks = state.advFallbacks.filter(function(x) { return x !== fb; });
@@ -734,7 +829,7 @@ function create(opts) {
 				onChange();
 			}, 'small', 'close');
 			rm.disabled = disabled || !state.enabled;
-			advFbList.appendChild(E('div', { 'class': 'bb-dev-adv-fb-row' }, [ipInp, tSel, rm]));
+			advFbList.appendChild(E('div', { 'class': 'bb-dev-adv-fb-row' }, [ipInp, mSel, tSel, rm]));
 		});
 		UI.enhanceSelects(advFbList);
 		advIpInput.disabled = disabled || !state.enabled;

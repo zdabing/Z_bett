@@ -8,6 +8,7 @@
 'require bettbox.resources-panel as ResourcesPanel';
 var callApply=rpc.declare({object:'bettbox',method:'apply'}),commit=rpc.declare({object:'uci',method:'commit',params:['config']});
 var callProxyGroups=rpc.declare({object:'bettbox',method:'api_proxy',params:['method','path','body']});
+var callGetNodes=rpc.declare({object:'bettbox',method:'get_nodes'});
 var SCHEMA = [
 	{ category: 'general', section: 'config', icon: 'settings', title: _('基础与守护'), opts: [
 		{ opt: 'log_level', kind: 'list', label: _('日志级别'), list: [ ['silent'], ['error'], ['warning'], ['info'], ['debug'] ] },
@@ -98,9 +99,9 @@ function watchField(control,o,changed){
 	return function(){restore();return readField(control,o);};
 }
 return view.extend({
-	load:function(){return Promise.all([uci.load('bettbox'),callProxyGroups('GET','/proxies','').catch(function(){return null;})]);},
+	load:function(){return Promise.all([uci.load('bettbox'),callProxyGroups('GET','/proxies','').catch(function(){return null;}),callGetNodes().catch(function(){return null;})]);},
 	render:function(data){var inputs=[],selected='general',content=E('div',{'class':'settings-content','role':'region','aria-label':'基础与外观设置'}),sections=[],categories=[['general','基础与外观','settings'],['network','代理与 DNS','lan'],['devices','设备分流','lan'],['home','内网回家','home'],['resources','内核与维护','layers']],tunPanel=null;
-		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261210-1'}));
+		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261212-1'}));
 		var rawCat=new URLSearchParams(window.location.search).get('category'),openFold=rawCat==='other';
 		var requested=(rawCat==='tun'||rawCat==='dns'||rawCat==='other')?'network':rawCat;
 		if(categories.some(function(c){return c[0]===requested;}))selected=requested;
@@ -163,8 +164,36 @@ return view.extend({
 			panel.hidden=cat!==selected;sections.push({panel:panel,category:cat});content.appendChild(panel);
 		});
 		var groupData=data[1]&&data[1].data&&data[1].data.proxies||{};
-		var groupNames=Object.keys(groupData).filter(function(name){return name!=='GLOBAL'&&Array.isArray(groupData[name].all);}).sort();
-		devicePanel=DeviceControl.create({config:uci.get('bettbox','config')||{},groupNames:groupNames,onChange:changed});
+		var targetsLoaded=Object.keys(groupData).length>0;
+		var builtinTargetTypes=['direct','reject','rejectdrop','compatible','pass'];
+		var builtinTargetNames=['DIRECT','REJECT','REJECT-DROP','COMPATIBLE','PASS','PASS-RULE','GLOBAL'];
+		var groupNames=[],nodeNames=[],seenGroups=Object.create(null),seenNodes=Object.create(null);
+		var globalOrder=groupData.GLOBAL&&Array.isArray(groupData.GLOBAL.all)?groupData.GLOBAL.all:[];
+		function isSingleProxy(name,p){
+			return p&&!Array.isArray(p.all)&&builtinTargetTypes.indexOf(String(p.type||'').toLowerCase())<0&&builtinTargetNames.indexOf(name)<0;
+		}
+		globalOrder.forEach(function(name){
+			var p=groupData[name];
+			if(!p||name==='GLOBAL')return;
+			if(Array.isArray(p.all)&&!p.hidden&&!seenGroups[name]){seenGroups[name]=true;groupNames.push(name);}
+			else if(isSingleProxy(name,p)&&!seenNodes[name]){seenNodes[name]=true;nodeNames.push(name);}
+		});
+		Object.keys(groupData).forEach(function(name){
+			var p=groupData[name];
+			if(!p||name==='GLOBAL')return;
+			if(Array.isArray(p.all)&&!seenGroups[name]){seenGroups[name]=true;groupNames.push(name);}
+			else if(isSingleProxy(name,p)&&!seenNodes[name]){seenNodes[name]=true;nodeNames.push(name);}
+		});
+		if(!targetsLoaded&&data[2]&&Array.isArray(data[2].nodes)){
+			var activeSid=(uci.get('bettbox','config','profile')||'').trim();
+			data[2].nodes.forEach(function(n){
+				if(!n||n.enabled===false||n.scope==='none')return;
+				if(n.scope==='profiles'&&(!activeSid||!Array.isArray(n.profiles)||n.profiles.indexOf(activeSid)<0))return;
+				var name=typeof n.name==='string'?n.name.trim():'';
+				if(name&&!seenGroups[name]&&!seenNodes[name]){seenNodes[name]=true;nodeNames.push(name);}
+			});
+		}
+		devicePanel=DeviceControl.create({config:uci.get('bettbox','config')||{},groupNames:groupNames,nodeNames:nodeNames,targetsLoaded:targetsLoaded,onChange:changed});
 		devicePanel.element.hidden=selected!=='devices';
 		sections.push({panel:devicePanel.element,category:'devices'});
 		content.appendChild(devicePanel.element);

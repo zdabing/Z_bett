@@ -74,7 +74,9 @@ apply() (
 
 	local out="$work/config.yaml" validation="$work/validation.log" core
 	core=$(core_binary)
-	if ! ucode /usr/libexec/bettbox/render.uc "$base" "$out" "$sid" $([ "$has_nodes" = 1 ] && echo keep-markers) 2> "$work/render.log"; then
+	set -- "$base" "$out" "$sid"
+	[ "$has_nodes" = 1 ] && set -- "$@" keep-markers "$active_names"
+	if ! ucode /usr/libexec/bettbox/render.uc "$@" 2> "$work/render.log"; then
 		cat "$work/render.log" >&2
 		rm -f "$out"
 		die "config render failed"

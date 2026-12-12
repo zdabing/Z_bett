@@ -14,7 +14,7 @@
 
 import { readfile, readlink, writefile } from 'fs';
 import { cursor } from 'uci';
-import { device_access, device_fallback_rules, device_redir_spec } from '/usr/libexec/bettbox/device-access.uc';
+import { device_access, device_routing_rules, device_redir_spec } from '/usr/libexec/bettbox/device-access.uc';
 import { preserve_node_dns, check_dns, protect_real_ip, real_ip_domain, adapt_router_dns } from '/usr/libexec/bettbox/dns-policy.uc';
 
 const BETT_RULES = 'https://github.com/appshubcc/bett-rules/releases/latest/download';
@@ -30,6 +30,7 @@ if (type(base) != 'object')
 
 let sid = (length(argv) > 2 && length(argv[2])) ? argv[2] : null;
 let keep_markers = (length(argv) > 3 && argv[3] == 'keep-markers');
+let active_names_path = (length(argv) > 4 && length(argv[4])) ? argv[4] : null;
 
 let ctx = cursor();
 let devices = device_access(ctx);
@@ -503,6 +504,7 @@ if (type(override) == 'object' && type(override.rules) == 'array') {
 
 if (type(base.rules) != 'array')
 	base.rules = [];
+let prepend_count = length(prepend);
 base.rules = concat(prepend, base.rules);
 delete base['override-rules'];
 
@@ -615,21 +617,100 @@ if ((test_interval > 0 || test_tolerance > 0) && type(final['proxy-groups']) == 
 			g.interval = test_interval;
 	}
 }
-let fallback_targets = { DIRECT: true, REJECT: true };
-for (let group in (final['proxy-groups'] ?? [])) fallback_targets[group.name] = true;
-for (let proxy in (final.proxies ?? [])) fallback_targets[proxy.name] = true;
-let device_rules = (uci('config', 'device_control_enabled') == '0') ? [] : device_fallback_rules(ctx, fallback_targets);
-if (length(device_rules)) {
+let allowed_targets = { DIRECT: true, REJECT: true };
+for (let group in (final['proxy-groups'] ?? [])) {
+	if (type(group?.name) == 'string' && length(group.name) && group.name != 'GLOBAL')
+		allowed_targets[group.name] = true;
+}
+for (let proxy in (final.proxies ?? [])) {
+	if (type(proxy?.name) == 'string' && length(proxy.name))
+		allowed_targets[proxy.name] = true;
+}
+if (active_names_path != null) {
+	let raw_names = null;
+	try { raw_names = json(readfile(active_names_path)); } catch (e) { raw_names = null; }
+	if (type(raw_names) == 'array') {
+		let used = {
+			DIRECT: true, REJECT: true, 'REJECT-DROP': true,
+			COMPATIBLE: true, PASS: true, 'PASS-RULE': true, GLOBAL: true
+		};
+		for (let k in keys(allowed_targets))
+			used[k] = true;
+		for (let n in raw_names) {
+			if (type(n) != 'string' || !length(n))
+				continue;
+			let cand = n, idx = 2;
+			while (used[cand]) {
+				cand = n + ' ' + idx;
+				idx++;
+			}
+			used[cand] = true;
+			allowed_targets[cand] = true;
+		}
+	}
+}
+
+let rp = type(final['rule-providers']) == 'object' ? final['rule-providers'] : {};
+let cn_terms = [ '(RULE-SET,' + (rp['geolocation-cn'] != null ? 'geolocation-cn' : 'geolocation-cn_bettbox') + ')' ];
+for (let extra in ['microsoft_cn', 'games_cn', 'games_download_cn', 'apple_cn', 'nvidia_cn', 'synology']) {
+	if (rp[extra] != null)
+		push(cn_terms, '(RULE-SET,' + extra + ')');
+}
+if (rp.synology != null) {
+	push(cn_terms, '(DOMAIN-SUFFIX,ug.link)', '(DOMAIN-SUFFIX,ugnas.com)', '(DOMAIN-SUFFIX,ugreen.com)');
+}
+push(cn_terms, '(RULE-SET,' + (rp.cn_ip != null ? 'cn_ip' : 'cn_ip_bettbox') + ',no-resolve)');
+
+let ads_set = null;
+let ads_target = null;
+let rules_out = type(final.rules) == 'array' ? final.rules : [];
+for (let i = prepend_count; i < length(rules_out); i++) {
+	let rule = rules_out[i];
+	if (type(rule) != 'string')
+		continue;
+	let m = match(rule, /^[ \t]*RULE-SET,[ \t]*(category-ads(_bettbox)?)[ \t]*,[ \t]*([^, \t\r\n]+)/);
+	if (m && !(m[3] in ['PASS', 'DIRECT', '直连'])) {
+		ads_set = (m[1] == 'category-ads' && rp['category-ads'] != null) ? 'category-ads' : 'category-ads_bettbox';
+		ads_target = m[3];
+		break;
+	}
+}
+
+let routing_opts = {
+	private_set: rp.private != null ? 'private' : 'private_bettbox',
+	private_ip_set: rp.private_ip != null ? 'private_ip' : 'private_ip_bettbox',
+	direct_target: allowed_targets['直连'] ? '直连' : 'DIRECT',
+	cn_terms: cn_terms,
+	ads_set: ads_set,
+	ads_target: ads_target
+};
+let dev_routing = (uci('config', 'device_control_enabled') == '0')
+	? { priority: [], fallback: [], warnings: [] }
+	: device_routing_rules(ctx, allowed_targets, routing_opts);
+for (let w in dev_routing.warnings)
+	warn('设备分流检查: ' + w + '\n');
+
+if (length(dev_routing.priority) > 0) {
+	let head = [], tail = [];
+	let split_at = prepend_count < length(rules_out) ? prepend_count : length(rules_out);
+	for (let i = 0; i < split_at; i++)
+		push(head, rules_out[i]);
+	for (let i = split_at; i < length(rules_out); i++)
+		push(tail, rules_out[i]);
+	rules_out = concat(concat(head, dev_routing.priority), tail);
+}
+if (length(dev_routing.fallback) > 0) {
 	let ordered = [], inserted = false;
-	for (let rule in (final.rules ?? [])) {
-		if (!inserted && match(rule, /^\s*(MATCH|FINAL)\s*,/)) {
-			ordered = concat(ordered, device_rules);
+	for (let rule in rules_out) {
+		if (!inserted && type(rule) == 'string' && match(rule, /^[ \t]*(MATCH|FINAL)[ \t]*,/)) {
+			ordered = concat(ordered, dev_routing.fallback);
 			inserted = true;
 		}
 		push(ordered, rule);
 	}
-	final.rules = inserted ? ordered : concat(ordered, device_rules);
+	rules_out = inserted ? ordered : concat(ordered, dev_routing.fallback);
 }
+final.rules = rules_out;
 ensure_bettbox_rule_providers(final);
 if (!keep_markers && type(final['proxy-groups']) == 'array') {
 	for (let g in final['proxy-groups']) {
