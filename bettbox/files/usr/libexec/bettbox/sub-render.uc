@@ -354,11 +354,19 @@ base.profile = {
 };
 
 ensure_bettbox_rule_providers(base);
-if (!keep_markers && type(base['proxy-groups']) == 'array') {
-	for (let g in base['proxy-groups']) {
-		if (type(g) == 'object') {
-			delete g['x-region'];
-			delete g['x-region-nodes'];
+if (!keep_markers) {
+	if (type(base['proxy-groups']) == 'array') {
+		for (let g in base['proxy-groups']) {
+			if (type(g) == 'object') {
+				delete g['x-region'];
+				delete g['x-region-nodes'];
+			}
+		}
+	}
+	if (type(base.proxies) == 'array') {
+		for (let p in base.proxies) {
+			if (type(p) == 'object')
+				delete p['x-node'];
 		}
 	}
 }

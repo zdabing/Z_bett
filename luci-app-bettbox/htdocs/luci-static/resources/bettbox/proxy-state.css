@@ -30,3 +30,33 @@
 .bb-app .bb-proxy-yaml{margin:0;padding:12px 14px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,8px);background:var(--subtle);color:var(--ink);font-size:12px;line-height:1.55;max-height:220px;overflow:auto;white-space:pre;user-select:all}
 .bb-app .bb-proxy-share-actions{margin-top:14px;justify-content:flex-end;flex-wrap:wrap}
 @media(max-width:599px){.bb-app .v4-node-info.btn{min-width:34px;width:34px;min-height:36px;height:36px}.bb-app .bb-proxy-share-row{flex-direction:column;align-items:stretch}}
+/* Delay history, health score badges, and smart takeover indicator */
+.bb-app .v4-smart-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:1.45;color:var(--accent-strong,var(--bb-accent));background:var(--soft);border:1px solid color-mix(in srgb,var(--bb-accent) 30%,transparent);flex-shrink:0}
+.bb-app .v4-health-badge{display:inline-flex;align-items:center;justify-content:center;min-height:22px;padding:1px 6px;border-radius:6px;border:1px solid var(--bb-line);background:var(--surface-solid,var(--surface));color:var(--secondary);font-size:10.5px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;cursor:pointer;flex-shrink:0;transition:border-color .15s,color .15s,background-color .15s}
+.bb-app .v4-health-badge:hover{border-color:var(--bb-accent);color:var(--bb-accent)}
+.bb-app .v4-health-badge.good{color:#047857;border-color:color-mix(in srgb,#10b981 35%,var(--bb-line))}
+.bb-app .v4-health-badge.ok{color:var(--bb-accent);border-color:color-mix(in srgb,var(--bb-accent) 35%,var(--bb-line))}
+.bb-app .v4-health-badge.warn{color:#b45309;border-color:color-mix(in srgb,#f59e0b 40%,var(--bb-line))}
+.bb-app .v4-health-badge.bad{color:var(--bb-danger);border-color:color-mix(in srgb,var(--bb-danger) 40%,var(--bb-line))}
+.bb-app .v4-health-badge.pending{color:var(--muted)}
+body[data-bb-scheme="dark"] .bb-app .v4-health-badge.good{color:#34d399}
+body[data-bb-scheme="dark"] .bb-app .v4-health-badge.warn{color:#fbbf24}
+.modal:has(.bb-modal-content) .bb-delay-modal{display:grid;gap:14px}
+.modal:has(.bb-modal-content) .bb-delay-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.modal:has(.bb-modal-content) .bb-delay-metric{display:grid;gap:3px;padding:10px 12px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,10px);background:var(--surface-solid,var(--surface))}
+.modal:has(.bb-modal-content) .bb-delay-metric-label{font-size:11px;color:var(--muted)}
+.modal:has(.bb-modal-content) .bb-delay-metric-val{font-size:15px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.modal:has(.bb-modal-content) .bb-delay-metric.good .bb-delay-metric-val{color:#059669}
+.modal:has(.bb-modal-content) .bb-delay-metric.ok .bb-delay-metric-val{color:var(--bb-accent)}
+.modal:has(.bb-modal-content) .bb-delay-metric.warn .bb-delay-metric-val{color:#d97706}
+.modal:has(.bb-modal-content) .bb-delay-metric.bad .bb-delay-metric-val{color:var(--bb-danger)}
+.modal:has(.bb-modal-content) .bb-delay-chart{padding:10px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,10px);background:var(--surface-solid,var(--surface))}
+.modal:has(.bb-modal-content) .bb-delay-svg{display:block;width:100%;height:auto}
+.modal:has(.bb-modal-content) .bb-delay-grid{stroke:var(--bb-line);stroke-width:1;stroke-dasharray:3 3}
+.modal:has(.bb-modal-content) .bb-delay-axis{fill:var(--muted);font-size:10px;font-family:inherit}
+.modal:has(.bb-modal-content) .bb-delay-line{fill:none;stroke:var(--bb-accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.modal:has(.bb-modal-content) .bb-delay-dot.ok{fill:var(--bb-accent)}
+.modal:has(.bb-modal-content) .bb-delay-dot.fail{fill:var(--bb-danger)}
+.modal:has(.bb-modal-content) .bb-test-override-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,10px);background:var(--surface-solid,var(--surface))}
+.modal:has(.bb-modal-content) .bb-test-usage-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--bb-line);border-radius:var(--bb-control-radius,10px);background:var(--surface-solid,var(--surface));font-size:12px;color:var(--secondary)}
+@media(max-width:599px){.modal:has(.bb-modal-content) .bb-delay-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.bb-app .v4-health-badge{min-height:28px;padding:2px 8px}}

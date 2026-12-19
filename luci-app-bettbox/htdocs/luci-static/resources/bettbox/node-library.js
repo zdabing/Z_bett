@@ -8,6 +8,7 @@
 var importRPC = rpc.declare({ object: 'bettbox', method: 'import_nodes', params: ['content'] });
 var saveRPC = rpc.declare({ object: 'bettbox', method: 'save_node', params: ['node_json'] });
 var deleteRPC = rpc.declare({ object: 'bettbox', method: 'del_node', params: ['id'] });
+var deleteBatchRPC = rpc.declare({ object: 'bettbox', method: 'del_nodes', params: ['ids_json'] });
 var reorderRPC = rpc.declare({ object: 'bettbox', method: 'reorder_nodes', params: ['ids_json'] });
 var warpRPC = rpc.declare({ object: 'bettbox', method: 'register_warp' });
 var testRPC = rpc.declare({ object: 'bettbox', method: 'test_node', params: ['id', 'dialer'] });
@@ -112,6 +113,7 @@ return baseclass.extend({
 		var nodes = Array.isArray(config.nodes) ? config.nodes.slice() : [];
 		var profiles = Array.isArray(config.profiles) ? config.profiles.slice() : [];
 		var delays = Object.create(null), testing = Object.create(null);
+		var selectMode = false, selectedIds = new Set();
 		var busy = false, disposed = false, box = null;
 		var host = E('div', { 'class': 'hub-node-library' });
 
@@ -610,9 +612,68 @@ return baseclass.extend({
 			});
 		}
 
+		function notifyModeChange() {
+			if (typeof config.onModeChange === 'function') config.onModeChange(selectMode);
+		}
+
+		function toggleSelectMode() {
+			selectMode = !selectMode;
+			if (!selectMode) selectedIds.clear();
+			draw();
+			notifyModeChange();
+		}
+
+		function selectAll() {
+			nodes.forEach(function(n) { if (n && n.id) selectedIds.add(n.id); });
+			draw();
+		}
+
+		function clearSelection() {
+			selectedIds.clear();
+			draw();
+		}
+
+		function deleteSelected() {
+			var ids = Array.from(selectedIds);
+			if (!ids.length || busy) return Promise.resolve();
+			return H.confirm('批量删除节点', '确定从节点库删除选中的 ' + ids.length + ' 个节点？此操作不可撤销。', '删除 ' + ids.length + ' 个节点', true).then(function(yes) {
+				if (!yes || busy) return;
+				busy = true;
+				draw();
+				return deleteBatchRPC(JSON.stringify(ids)).then(checkResult).then(function(res) {
+					if (Array.isArray(res.nodes)) nodes = res.nodes;
+					ids.forEach(function(id) { delete delays[id]; selectedIds.delete(id); });
+					if (!nodes.length) selectMode = false;
+					setNotice('已批量删除 ' + (res.deleted || ids.length) + ' 个节点；如当前正在使用，请点击「应用更改」。');
+					return emitChange();
+				}).catch(function(err) {
+					setNotice('批量删除失败：' + errorMessage(err));
+				}).finally(function() {
+					busy = false;
+					if (!disposed) draw();
+				});
+			});
+		}
+
 		function renderCard(node, idx) {
 			var endpoint = endpointText(node);
-			var toggleBtn = H.toggle(!!node.enabled, (node.enabled ? '停用' : '启用') + ' ' + (node.name || node.id), function(val) {
+			var isSelected = selectMode && selectedIds.has(node.id);
+			var checkbox = null;
+			if (selectMode) {
+				checkbox = E('input', {
+					type: 'checkbox',
+					'class': 'hub-node-checkbox',
+					'aria-label': '选择节点 ' + (node.name || node.id)
+				});
+				checkbox.checked = isSelected;
+				checkbox.addEventListener('click', function(ev) {
+					ev.stopPropagation();
+					if (checkbox.checked) selectedIds.add(node.id);
+					else selectedIds.delete(node.id);
+					draw();
+				});
+			}
+			var toggleBtn = selectMode ? checkbox : H.toggle(!!node.enabled, (node.enabled ? '停用' : '启用') + ' ' + (node.name || node.id), function(val) {
 				return toggleEnabled(node, val, toggleBtn);
 			});
 
@@ -643,7 +704,7 @@ return baseclass.extend({
 			var delBtn = UI.button('删除', function() { return removeNode(node); }, 'danger', 'close');
 			delBtn.disabled = busy;
 
-			return E('article', { 'class': 'panel hub-card hub-node-card' + (node.enabled ? '' : ' inactive') }, [
+			var card = E('article', { 'class': 'panel hub-card hub-node-card' + (node.enabled ? '' : ' inactive') + (selectMode ? ' selectable' : '') + (isSelected ? ' selected-batch' : '') }, [
 				E('div', { 'class': 'hub-card-top' }, [
 					E('div', { 'class': 'hub-name' }, [
 						E('span', { 'class': 'hub-node-proto' }, protoLabel(node)),
@@ -655,16 +716,28 @@ return baseclass.extend({
 					E('div', { 'class': 'hub-card-top-right' }, [toggleBtn])
 				]),
 				E('div', { 'class': 'hub-node-tags' }, tags),
-				E('div', { 'class': 'hub-card-actions' }, [
+				selectMode ? '' : E('div', { 'class': 'hub-card-actions' }, [
 					E('div', { 'class': 'hub-node-order' }, [upBtn, downBtn]),
 					E('div', { 'class': 'hub-card-btns' }, [testBtn, editBtn, delBtn])
 				])
 			]);
+			if (selectMode) {
+				card.addEventListener('click', function() {
+					if (selectedIds.has(node.id)) selectedIds.delete(node.id);
+					else selectedIds.add(node.id);
+					draw();
+				});
+			}
+			return card;
 		}
 
 		function draw() {
 			if (disposed) return;
 			if (!nodes.length) {
+				var wasSelect = selectMode;
+				selectMode = false;
+				selectedIds.clear();
+				if (wasSelect) notifyModeChange();
 				host.replaceChildren(E('section', { 'class': 'panel hub-empty' }, [
 					E('span', { 'class': 'hub-icon' }, UI.icon('globe')),
 					E('h2', {}, '节点库为空'),
@@ -676,9 +749,26 @@ return baseclass.extend({
 				]));
 				return;
 			}
-			host.replaceChildren(E('div', { 'class': 'hub-grid' }, nodes.map(function(node, idx) {
+			var children = [];
+			if (selectMode) {
+				var validIds = new Set(nodes.map(function(n) { return n.id; }));
+				Array.from(selectedIds).forEach(function(id) { if (!validIds.has(id)) selectedIds.delete(id); });
+				var allChosen = selectedIds.size === nodes.length && nodes.length > 0;
+				var delSelectedBtn = UI.button('删除所选 (' + selectedIds.size + ')', deleteSelected, 'danger', 'close');
+				delSelectedBtn.disabled = busy || selectedIds.size === 0;
+				children.push(E('div', { 'class': 'hub-node-batch-bar' }, [
+					E('strong', {}, '已选择 ' + selectedIds.size + ' / ' + nodes.length + ' 个节点'),
+					E('div', { 'class': 'button-row' }, [
+						UI.button(allChosen ? '取消全选' : '全选', allChosen ? clearSelection : selectAll, ''),
+						delSelectedBtn,
+						UI.button('退出批量', toggleSelectMode, '')
+					])
+				]));
+			}
+			children.push(E('div', { 'class': 'hub-grid' }, nodes.map(function(node, idx) {
 				return renderCard(node, idx);
 			})));
+			host.replaceChildren.apply(host, children);
 		}
 
 		draw();
@@ -693,7 +783,9 @@ return baseclass.extend({
 			dispose: function() { disposed = true; },
 			add: add,
 			registerWarp: registerWarp,
-			apply: apply
+			apply: apply,
+			isSelectMode: function() { return selectMode; },
+			toggleSelectMode: toggleSelectMode
 		};
 	}
 });

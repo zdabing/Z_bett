@@ -57,6 +57,7 @@
 					"import_nodes",
 					"save_node",
 					"del_node",
+					"del_nodes",
 					"reorder_nodes",
 					"register_warp",
 					"home_save",

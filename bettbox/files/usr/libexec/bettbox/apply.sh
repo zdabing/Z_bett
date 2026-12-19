@@ -44,7 +44,7 @@ apply() (
 	fi
 	# JS override (Bettbox script contract) via bettbox-forge
 	if [ "$(uci_get bettbox.$sid.use_script)" = "1" ] || [ "$managed" = "1" ]; then
-		local script
+		local script nodes_scripted=0 base_orig="$work/base.orig.json"
 		script=$(uci_get bettbox.$sid.script)
 		local script_file="$BETTBOX_SCRIPTS/$script.js"
 		if [ "$managed" = "1" ]; then
@@ -57,15 +57,27 @@ apply() (
 			opts=$(uci_get bettbox.$sid.custom_options)
 			if [ "$managed" = "1" ]; then
 				opts=$(uci_get "bettbox.$sid.managed_options")
+			elif [ "$has_nodes" = "1" ]; then
+				cp "$base" "$base_orig"
+				if timeout 15 /usr/bin/mihomo bettbox-prepend-nodes "$base" "$active_nodes" "$work/base.prepended.json" 2>>"$err"; then
+					mv -f "$work/base.prepended.json" "$base"
+					nodes_scripted=1
+				else
+					rm -f "$work/base.prepended.json"
+				fi
 			fi
 			if timeout 60 bettbox-forge run --script "$script_file" --config "$base" \
-				${opts:+--options "$opts"} --out "$out" 2> "$err"; then
+				${opts:+--options "$opts"} --out "$out" 2>> "$err"; then
 				cp "$out" "$base"
+				if [ "$nodes_scripted" = "1" ]; then
+					ucode /usr/libexec/bettbox/node-store.uc active-for "$sid" "$is_managed" 1 > "$active_nodes" || true
+				fi
 			else
 				[ "$managed" != "1" ] || die '托管分流脚本执行失败'
+				[ -f "$base_orig" ] && cp "$base_orig" "$base"
 				log "override script failed, falling back to unscripted profile: $(cat "$err")"
 			fi
-			rm -f "$out" "$err"
+			rm -f "$out" "$err" "$base_orig"
 		else
 			[ "$managed" != "1" ] || die '缺少内置托管脚本或 Bettbox Forge'
 			log "override script '$script' not found, skipping"

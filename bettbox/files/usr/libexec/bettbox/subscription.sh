@@ -5,21 +5,72 @@
 . /usr/libexec/bettbox/common.sh
 umask 077
 
-DEFAULT_UA="ClashMetaForAndroid/2.12.33 Bettbox/v1.20.4"
+DEFAULT_UA="ClashMetaForAndroid/2.12.33 Bettbox/v1.20.5"
 NOW=$(date +%s)
 
-# parse "upload=1; download=2; total=3; expire=4" from raw header line
+count_profile_nodes() {
+	local n
+	n=$(timeout 5 yq -r '(.proxies // []) | length' "$1" 2>/dev/null)
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	printf '%s\n' "$n"
+}
+
+# parse "upload=1; download=2; total=3; expire=4" (int, float, or scientific notation)
+# and detect metered subscriptions using the HTTP Date header (30s tolerance).
 set_userinfo() {
-	# $1 sid, $2 header value
-	local upload download total expire
-	upload=$(echo "$2" | tr ';' '\n' | sed -n 's/^[[:space:]]*upload[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -1)
-	download=$(echo "$2" | tr ';' '\n' | sed -n 's/^[[:space:]]*download[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -1)
-	total=$(echo "$2" | tr ';' '\n' | sed -n 's/^[[:space:]]*total[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -1)
-	expire=$(echo "$2" | tr ';' '\n' | sed -n 's/^[[:space:]]*expire[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -1)
+	# $1 sid, $2 header value, $3 optional Date header value
+	local parsed upload download total expire metered
+	parsed=$(ucode -e '
+		function parse_num(v) {
+			let s = trim(v ?? "");
+			if (!match(s, /^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/)) return 0;
+			let n = int(double(s));
+			return n > 0 ? n : 0;
+		}
+		function parse_http_date(raw) {
+			let s = trim(raw ?? "");
+			let m = match(s, /^[A-Za-z]+,?[ \t]+([0-9]+)[ \t]+([A-Za-z]+)[ \t]+([0-9]+)[ \t]+([0-9]+):([0-9]+):([0-9]+)[ \t]+GMT$/);
+			if (!m) return time();
+			let months = { Jan:1, Feb:2, Mar:3, Apr:4, May:5, Jun:6, Jul:7, Aug:8, Sep:9, Oct:10, Nov:11, Dec:12 };
+			let day = int(m[1]), mon = months[m[2]], year = int(m[3]), hh = int(m[4]), mm = int(m[5]), ss = int(m[6]);
+			if (!mon || year < 1970) return time();
+			let y = year - (mon <= 2 ? 1 : 0);
+			let era = int(y / 400);
+			let yoe = y - era * 400;
+			let mp = mon + (mon > 2 ? -3 : 9);
+			let doy = int((153 * mp + 2) / 5) + day - 1;
+			let doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy;
+			let days = era * 146097 + doe - 719468;
+			return days * 86400 + hh * 3600 + mm * 60 + ss;
+		}
+		let map = {};
+		for (let part in split(ARGV[0] ?? "", ";")) {
+			let kv = split(part, "=");
+			if (length(kv) < 2) continue;
+			map[lc(trim(kv[0]))] = parse_num(kv[1]);
+		}
+		let upload = map.upload ?? 0, download = map.download ?? 0, total = map.total ?? 0, expire = map.expire ?? 0;
+		let metered = 0;
+		if (expire > 0) {
+			let fetched = parse_http_date(ARGV[1]);
+			let diff = expire - fetched;
+			if (diff < 0) diff = -diff;
+			if (diff <= 30) {
+				metered = 1;
+				total = 0;
+				expire = 0;
+			}
+		}
+		print(sprintf("%d %d %d %d %d", upload, download, total, expire, metered));
+	' "$2" "$3" 2>/dev/null) || parsed='0 0 0 0 0'
+	read -r upload download total expire metered <<EOF
+$parsed
+EOF
 	uci -q set "bettbox.$sid.sub_upload=${upload:-0}"
 	uci -q set "bettbox.$sid.sub_download=${download:-0}"
 	uci -q set "bettbox.$sid.sub_total=${total:-0}"
 	uci -q set "bettbox.$sid.sub_expire=${expire:-0}"
+	uci -q set "bettbox.$sid.sub_metered=${metered:-0}"
 }
 
 mixed_proxy_port() {
@@ -133,9 +184,14 @@ update_one() (
 	rm -f "$tmp"
 	tmp="$normalized"
 
+	local nc
 	mv -f "$tmp" "$(profile_file "$sid")" || return 1
-	set_userinfo "$sid" "$(grep -i '^subscription-userinfo:' "$hdr" | head -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r')"
+	nc=$(count_profile_nodes "$(profile_file "$sid")")
+	set_userinfo "$sid" \
+		"$(grep -i '^subscription-userinfo:' "$hdr" | head -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r')" \
+		"$(grep -i '^date:' "$hdr" | head -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r')"
 	rm -f "$hdr"
+	uci -q set "bettbox.$sid.node_count=$nc"
 	uci -q set "bettbox.$sid.last_update=$NOW"
 	uci commit bettbox
 	log "subscription $sid updated"
@@ -249,7 +305,9 @@ import_file() {
 	fi
 	sid="sub$(date +%s)$$"
 	while uci -q get "bettbox.$sid" >/dev/null; do sleep 1; sid="sub$(date +%s)$$"; done
+	local nc
 	if ! mv -f "$candidate" "$(profile_file "$sid")"; then rm -f "$candidate"; return 1; fi
+	nc=$(count_profile_nodes "$(profile_file "$sid")")
 	if ! uci set "bettbox.$sid=subscription" ||
 		! uci set "bettbox.$sid.url=file://$(profile_file "$sid")" ||
 		! uci set "bettbox.$sid.label=${label:-$sid}" ||
@@ -257,6 +315,7 @@ import_file() {
 		! uci set "bettbox.$sid.update_interval=1440" ||
 		! uci set "bettbox.$sid.use_script=0" ||
 		! uci set "bettbox.$sid.custom_options={}" ||
+		! uci set "bettbox.$sid.node_count=$nc" ||
 		! uci set "bettbox.$sid.last_update=$NOW" || ! uci commit bettbox; then
 		uci -q delete "bettbox.$sid"; uci commit bettbox
 		rm -f "$(profile_file "$sid")"

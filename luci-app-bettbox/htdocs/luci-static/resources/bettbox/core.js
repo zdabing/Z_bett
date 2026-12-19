@@ -76,6 +76,7 @@ return baseclass.extend({
 	get: function (path) { return this.api('GET', path, ''); },
 	put: function (path, body) { return this.api('PUT', path, JSON.stringify(body)); },
 	patch: function (path, body) { return this.api('PATCH', path, JSON.stringify(body)); },
+	post: function (path, body) { return this.api('POST', path, JSON.stringify(body)); },
 	del: function (path) { return this.api('DELETE', path, ''); },
 
 	/* Live NDJSON stream (/traffic, /memory push one JSON object per line).

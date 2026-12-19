@@ -11,6 +11,12 @@ import (
 	"github.com/metacubex/mihomo/bettbox"
 )
 
+func init() {
+	SwitchProxiesCallback = func(group string, _ string) {
+		bettbox.NoteSmartGroup(group)
+	}
+}
+
 func bettboxTrace(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	port, _ := strconv.Atoi(query.Get("port"))
@@ -50,4 +56,35 @@ func bettboxTestNode(w http.ResponseWriter, r *http.Request) {
 
 func bettboxRegisterWarp(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, bettbox.RegisterWarp(r.Context()))
+}
+
+func bettboxDelayHistory(w http.ResponseWriter, r *http.Request) {
+	var params bettbox.DelayHistoryParams
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&params); err != nil || params.Name == "" {
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, ErrBadRequest)
+		return
+	}
+	render.JSON(w, r, bettbox.GetDelayHistory(params))
+}
+
+func bettboxDelayRanking(w http.ResponseWriter, r *http.Request) {
+	var params struct {
+		Members []bettbox.DelayRankTarget `json:"members"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 512<<10)).Decode(&params); err != nil {
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, ErrBadRequest)
+		return
+	}
+	render.JSON(w, r, bettbox.GetDelayRanking(params.Members))
+}
+
+func bettboxDelayUsage(w http.ResponseWriter, r *http.Request) {
+	render.JSON(w, r, bettbox.GetDelayHistoryUsage())
+}
+
+func bettboxDelayClear(w http.ResponseWriter, r *http.Request) {
+	bettbox.ClearDelayHistory()
+	render.JSON(w, r, render.M{"ok": true})
 }

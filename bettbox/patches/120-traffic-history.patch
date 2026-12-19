@@ -16,7 +16,7 @@
  	"github.com/metacubex/mihomo/common/cmd"
  	"github.com/metacubex/mihomo/component/age"
  	"github.com/metacubex/mihomo/component/generator"
-@@ -78,6 +80,65 @@
+@@ -79,6 +81,76 @@
  }
  
  func main() {
@@ -53,6 +53,17 @@
 +		_ = json.NewEncoder(os.Stdout).Encode(result)
 +		return
 +	}
++	if len(args) > 0 && args[0] == "bettbox-prepend-nodes" {
++		if len(args) != 4 {
++			fmt.Fprintln(os.Stderr, "usage: mihomo bettbox-prepend-nodes CONFIG NODES OUTPUT")
++			os.Exit(2)
++		}
++		if err := bettbox.PrependScriptNodesFile(args[1], args[2], args[3]); err != nil {
++			fmt.Fprintln(os.Stderr, err)
++			os.Exit(1)
++		}
++		return
++	}
 +	if len(args) > 0 && args[0] == "bettbox-patch-nodes" {
 +		if len(args) != 4 {
 +			fmt.Fprintln(os.Stderr, "usage: mihomo bettbox-patch-nodes CONFIG NODES OUTPUT")
@@ -84,7 +95,7 @@
  	net.DefaultResolver.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 --- a/config/config.go
 +++ b/config/config.go
-@@ -178,8 +178,11 @@
+@@ -178,8 +178,15 @@
  
  // Profile config
  type Profile struct {
@@ -93,57 +104,29 @@
 +	BettboxTrafficProfile   string
 +	BettboxTrafficRetention int
 +	BettboxBlockQUIC        string
++	BettboxDelayProfile     string
++	BettboxDelayHistory     bool
++	BettboxSmartPick        bool
++	BettboxSmartSensitivity string
 +	StoreSelected           bool
 +	StoreFakeIP             bool
  }
  
  // TLS config
-@@ -194,24 +196,26 @@
- 
- // Config is mihomo config manager
- type Config struct {
--	General       *General
--	Controller    *Controller
--	Experimental  *Experimental
--	IPTables      *IPTables
--	NTP           *NTP
--	DNS           *DNS
--	Hosts         *trie.DomainTrie[resolver.HostValue]
--	Profile       *Profile
--	Rules         []C.Rule
--	SubRules      map[string][]C.Rule
--	Users         []auth.AuthUser
--	Proxies       map[string]C.Proxy
--	Listeners     map[string]C.InboundListener
--	Providers     map[string]P.ProxyProvider
+@@ -208,8 +215,10 @@
+ 	Proxies       map[string]C.Proxy
+ 	Listeners     map[string]C.InboundListener
+ 	Providers     map[string]P.ProxyProvider
 -	RuleProviders map[string]P.RuleProvider
 -	Tunnels       []LC.Tunnel
--	Sniffer       *sniffer.Config
--	TLS           *TLS
-+	General           *General
-+	Controller        *Controller
-+	Experimental      *Experimental
-+	IPTables          *IPTables
-+	NTP               *NTP
-+	DNS               *DNS
-+	Hosts             *trie.DomainTrie[resolver.HostValue]
-+	Profile           *Profile
-+	Rules             []C.Rule
-+	SubRules          map[string][]C.Rule
-+	Users             []auth.AuthUser
-+	Proxies           map[string]C.Proxy
-+	Listeners         map[string]C.InboundListener
-+	Providers         map[string]P.ProxyProvider
 +	RuleProviders     map[string]P.RuleProvider
 +	RawProxies        []map[string]any
 +	RawProxyProviders map[string]map[string]any
 +	Tunnels           []LC.Tunnel
-+	Sniffer           *sniffer.Config
-+	TLS               *TLS
+ 	Sniffer       *sniffer.Config
+ 	TLS           *TLS
  }
- 
- type RawCors struct {
-@@ -364,8 +368,11 @@
+@@ -363,8 +372,15 @@
  }
  
  type RawProfile struct {
@@ -152,22 +135,26 @@
 +	BettboxTrafficProfile   string `yaml:"bettbox-traffic-profile" json:"bettbox-traffic-profile"`
 +	BettboxTrafficRetention int    `yaml:"bettbox-traffic-retention" json:"bettbox-traffic-retention"`
 +	BettboxBlockQUIC        string `yaml:"bettbox-block-quic" json:"bettbox-block-quic"`
++	BettboxDelayProfile     string `yaml:"bettbox-delay-profile" json:"bettbox-delay-profile"`
++	BettboxDelayHistory     bool   `yaml:"bettbox-delay-history" json:"bettbox-delay-history"`
++	BettboxSmartPick        bool   `yaml:"bettbox-smart-pick" json:"bettbox-smart-pick"`
++	BettboxSmartSensitivity string `yaml:"bettbox-smart-sensitivity" json:"bettbox-smart-sensitivity"`
 +	StoreSelected           bool   `yaml:"store-selected" json:"store-selected"`
 +	StoreFakeIP             bool   `yaml:"store-fake-ip" json:"store-fake-ip"`
  }
  
  type RawGeoXUrl struct {
-@@ -751,6 +757,9 @@
+@@ -754,6 +770,9 @@
+ 	if err != nil {
  		return nil, err
  	}
- 
++
 +	config.RawProxies = rawCfg.Proxy
 +	config.RawProxyProviders = rawCfg.ProxyProvider
-+
+ 
  	elapsedTime := time.Since(startTime) / time.Millisecond                     // duration in ms
  	log.Infoln("Initial configuration complete, total time: %dms", elapsedTime) //Segment finished in xxm
- 
-@@ -863,8 +873,11 @@
+@@ -867,8 +886,15 @@
  
  func parseProfile(cfg *RawConfig) (*Profile, error) {
  	return &Profile{
@@ -176,6 +163,10 @@
 +		BettboxTrafficProfile:   cfg.Profile.BettboxTrafficProfile,
 +		BettboxTrafficRetention: cfg.Profile.BettboxTrafficRetention,
 +		BettboxBlockQUIC:        cfg.Profile.BettboxBlockQUIC,
++		BettboxDelayProfile:     cfg.Profile.BettboxDelayProfile,
++		BettboxDelayHistory:     cfg.Profile.BettboxDelayHistory,
++		BettboxSmartPick:        cfg.Profile.BettboxSmartPick,
++		BettboxSmartSensitivity: cfg.Profile.BettboxSmartSensitivity,
 +		StoreSelected:           cfg.Profile.StoreSelected,
 +		StoreFakeIP:             cfg.Profile.StoreFakeIP,
  	}, nil
@@ -193,7 +184,7 @@
  func init() {
  	DefaultManager = &Manager{
  		uploadTemp:         atomic.NewInt64(0),
-@@ -65,13 +68,17 @@
+@@ -64,13 +67,17 @@
  func (m *Manager) Leave(c Tracker) {
  	m.historyMu.Lock()
  	// A tracker can be closed by both the API and its relay goroutine.
@@ -222,7 +213,7 @@
  	"github.com/metacubex/mihomo/component/auth"
  	"github.com/metacubex/mihomo/component/ca"
  	"github.com/metacubex/mihomo/component/dialer"
-@@ -41,6 +42,7 @@
+@@ -42,6 +43,7 @@
  	"github.com/metacubex/mihomo/log"
  	"github.com/metacubex/mihomo/ntp/ntp"
  	"github.com/metacubex/mihomo/tunnel"
@@ -230,7 +221,7 @@
  )
  
  var mux sync.Mutex
-@@ -82,11 +84,15 @@
+@@ -83,6 +85,10 @@
  }
  
  // ApplyConfig dispatch configure to all parts without ExternalController
@@ -241,20 +232,16 @@
  func ApplyConfig(cfg *config.Config, force bool) {
  	mux.Lock()
  	defer mux.Unlock()
- 	log.SetLevel(cfg.General.LogLevel)
- 
- 	tunnel.OnSuspend()
- 
- 	ca.ResetCertificate()
-@@ -98,6 +105,7 @@
+@@ -101,6 +107,8 @@
  	updateExperimental(cfg.Experimental)
  	updateUsers(cfg.Users)
  	updateProxies(cfg.Proxies, cfg.Providers)
 +	bettbox.SetRuntimeProxies(cfg.RawProxies, cfg.RawProxyProviders)
++	bettbox.ResetGroupShapes()
  	updateRules(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
  	updateSniffer(cfg.Sniffer)
  	updateHosts(cfg.Hosts)
-@@ -237,6 +245,11 @@
+@@ -239,6 +247,11 @@
  }
  
  func updateDNS(c *config.DNS, generalIPv6 bool) {
@@ -266,7 +253,7 @@
  	if !c.Enable {
  		resolver.DefaultResolver = nil
  		resolver.DefaultHostMapper = nil
-@@ -440,6 +454,21 @@
+@@ -444,6 +457,28 @@
  
  func updateProfile(cfg *config.Config) {
  	profileCfg := cfg.Profile
@@ -285,21 +272,28 @@
 +		options.RetentionDays = profileCfg.BettboxTrafficRetention
 +	}
 +	bettbox.ConfigureTrafficStats(options, profileCfg.BettboxTrafficProfile)
++	bettbox.SetDelayProfile(profileCfg.BettboxDelayProfile)
++	bettbox.ConfigureDelayStore(profileCfg.BettboxDelayHistory)
++	bettbox.ConfigureSmartSensitivity(profileCfg.BettboxSmartSensitivity)
++	bettbox.ConfigureSmartPick(profileCfg.BettboxSmartPick)
++	if profileCfg.BettboxSmartPick {
++		bettbox.ReloadSmartPick()
++	}
  
  	profile.StoreSelected.Store(profileCfg.StoreSelected)
  	if profileCfg.StoreSelected {
-@@ -541,7 +570,8 @@
- 	listener.Cleanup()
+@@ -548,6 +583,8 @@
  	tproxy.CleanupTProxyIPTables()
  	resolver.StoreFakePoolState()
  	cachefile.FlushPendingFakeIP()
 +	bettbox.FlushTrafficStats()
++	bettbox.CloseDelayStore()
  
  	log.Warnln("Mihomo shutting down")
  }
 --- a/hub/route/server.go
 +++ b/hub/route/server.go
-@@ -125,6 +125,11 @@
+@@ -125,6 +125,15 @@
  		r.Get("/traffic", traffic)
  		r.Get("/memory", memory)
  		r.Get("/version", version)
@@ -308,6 +302,10 @@
 +		r.Get("/bettbox/proxy-config", bettboxProxyConfig)
 +		r.Post("/bettbox/test-node", bettboxTestNode)
 +		r.Post("/bettbox/warp-register", bettboxRegisterWarp)
++		r.Post("/bettbox/delay-history", bettboxDelayHistory)
++		r.Post("/bettbox/delay-ranking", bettboxDelayRanking)
++		r.Get("/bettbox/delay-usage", bettboxDelayUsage)
++		r.Delete("/bettbox/delay-history", bettboxDelayClear)
  		r.Mount("/configs", configRouter())
  		r.Mount("/proxies", proxyRouter())
  		r.Mount("/group", groupRouter())

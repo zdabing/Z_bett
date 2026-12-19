@@ -225,7 +225,7 @@ let patch = {
 	'keep-alive-interval': num(uci('config', 'keep_alive_interval'), 30),
 	// Track local processes when statistics is enabled. Forwarded devices have no local process.
 	'find-process-mode': uci('config', 'traffic_history') == '1' ? 'strict' : 'off',
-	'global-ua': uci('config', 'global_ua') ?? 'clash.meta/v1.19.34',
+	'global-ua': uci('config', 'global_ua') ?? 'clash.meta/v1.19.35',
 	'allow-lan': allow_lan,
 	'bind-address': bind_address,
 	'external-controller': allow_lan ? replace(controller, /^127\.0\.0\.1/, '0.0.0.0') : controller,
@@ -236,7 +236,11 @@ let patch = {
 		'store-fake-ip': true,
 		'bettbox-traffic-profile': uci('config', 'traffic_history') == '1' ? sid ?? '' : '',
 		'bettbox-traffic-retention': num(uci('config', 'traffic_retention'), 7),
-		'bettbox-block-quic': quic_block ? (quic_bypass_direct ? 'proxy' : 'all') : 'off'
+		'bettbox-block-quic': quic_block ? (quic_bypass_direct ? 'proxy' : 'all') : 'off',
+		'bettbox-delay-profile': uci('config', 'delay_history') != '0' ? (sid ?? '') : '',
+		'bettbox-delay-history': (uci('config', 'delay_history') != '0'),
+		'bettbox-smart-pick': (uci('config', 'smart_pick') == '1'),
+		'bettbox-smart-sensitivity': (uci('config', 'smart_sensitivity') in ['lazy', 'balanced', 'active']) ? uci('config', 'smart_sensitivity') : 'balanced'
 	}
 };
 
@@ -607,14 +611,21 @@ function ensure_bettbox_rule_providers(cfg) {
 let final = merge(base, clean(patch));
 let test_interval = num(uci('config', 'test_interval'), 0);
 let test_tolerance = num(uci('config', 'test_tolerance'), 0);
-if ((test_interval > 0 || test_tolerance > 0) && type(final['proxy-groups']) == 'array') {
+let override_test_url = (uci('config', 'override_test_url') == '1');
+let global_test_url = trim(uci('config', 'test_url') ?? '');
+let force_url = override_test_url && match(global_test_url, /^https?:\/\//);
+if ((test_interval > 0 || test_tolerance > 0 || force_url) && type(final['proxy-groups']) == 'array') {
 	for (let g in final['proxy-groups']) {
 		if (type(g) != 'object') continue;
 		let gt = g.type;
 		if (gt == 'url-test' && test_tolerance > 0)
 			g.tolerance = test_tolerance;
-		if ((gt == 'url-test' || gt == 'fallback' || gt == 'load-balance') && test_interval > 0)
-			g.interval = test_interval;
+		if (gt == 'url-test' || gt == 'fallback' || gt == 'load-balance') {
+			if (test_interval > 0)
+				g.interval = test_interval;
+			if (force_url)
+				g.url = global_test_url;
+		}
 	}
 }
 let allowed_targets = { DIRECT: true, REJECT: true };
@@ -712,11 +723,19 @@ if (length(dev_routing.fallback) > 0) {
 }
 final.rules = rules_out;
 ensure_bettbox_rule_providers(final);
-if (!keep_markers && type(final['proxy-groups']) == 'array') {
-	for (let g in final['proxy-groups']) {
-		if (type(g) == 'object') {
-			delete g['x-region'];
-			delete g['x-region-nodes'];
+if (!keep_markers) {
+	if (type(final['proxy-groups']) == 'array') {
+		for (let g in final['proxy-groups']) {
+			if (type(g) == 'object') {
+				delete g['x-region'];
+				delete g['x-region-nodes'];
+			}
+		}
+	}
+	if (type(final.proxies) == 'array') {
+		for (let p in final.proxies) {
+			if (type(p) == 'object')
+				delete p['x-node'];
 		}
 	}
 }

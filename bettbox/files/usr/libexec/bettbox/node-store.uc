@@ -384,6 +384,34 @@ function action_delete(id) {
 	});
 }
 
+function action_delete_batch(ids_path) {
+	if (!ids_path || !access(ids_path))
+		return { ok: false, error: '批量删除数据缺失' };
+	let ids = null;
+	try { ids = json(readfile(ids_path)); } catch (e) { ids = null; }
+	if (type(ids) != 'array' || length(ids) == 0 || length(ids) > 512)
+		return { ok: false, error: '批量删除列表无效' };
+	let want = {};
+	for (let id in ids) {
+		if (!valid_id(id))
+			return { ok: false, error: '批量删除包含无效节点 ID' };
+		want[id] = true;
+	}
+	return with_lock(function() {
+		let store = read_store();
+		let next = [], deleted = 0;
+		for (let n in store.nodes) {
+			if (want[n.id]) deleted++;
+			else push(next, n);
+		}
+		if (deleted == 0)
+			return { ok: false, error: '未找到匹配的节点' };
+		store.nodes = next;
+		write_store(store);
+		return { ok: true, deleted: deleted, nodes: store.nodes };
+	});
+}
+
 function action_reorder(ids_path) {
 	if (!ids_path || !access(ids_path))
 		return { ok: false, error: '排序数据缺失' };
@@ -503,6 +531,8 @@ try {
 		result = action_save(ARGV[1]);
 	} else if (action == 'delete') {
 		result = action_delete(ARGV[1]);
+	} else if (action == 'delete-batch') {
+		result = action_delete_batch(ARGV[1]);
 	} else if (action == 'reorder') {
 		result = action_reorder(ARGV[1]);
 	} else if (action == 'warp') {
@@ -511,18 +541,23 @@ try {
 		result = action_test(ARGV[1], length(ARGV) > 2 ? ARGV[2] : null);
 	} else if (action == 'active-for') {
 		let active = filter_active(ARGV[1] ?? '', ARGV[2] ?? '0');
-		result = map(active, n => ({
-			proxy: n.proxy,
-			dialer: n.dialer,
-			groups: n.groups,
-			beside: n.beside,
-			regions: n.regions,
-			landing: n.landing
-		}));
+		let scripted = (length(ARGV) > 3 && (ARGV[3] == '1' || ARGV[3] == 'true'));
+		result = map(active, n => {
+			let item = {
+				proxy: n.proxy,
+				dialer: n.dialer,
+				groups: n.groups,
+				beside: n.beside,
+				regions: n.regions,
+				landing: n.landing
+			};
+			if (scripted) item.scripted = true;
+			return item;
+		});
 	} else if (action == 'active-names') {
 		result = map(filter_active(ARGV[1] ?? '', ARGV[2] ?? '0'), n => n.name);
 	} else {
-		die('usage: node-store.uc list|import|save|delete|reorder|warp|test|active-for|active-names');
+		die('usage: node-store.uc list|import|save|delete|delete-batch|reorder|warp|test|active-for|active-names');
 	}
 } catch (e) {
 	result = { ok: false, error: '' + e };

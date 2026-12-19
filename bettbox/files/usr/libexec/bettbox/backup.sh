@@ -22,9 +22,14 @@ create() {
 
 restore() (
 	[ -n "$1" ] || die "usage: backup.sh restore <file.tar>"
-	local stage entry rc
+	local stage entry rc skipped_file warnings_file apply_log applied=true apply_err=''
 	stage=$(mktemp -d /tmp/bettbox-restore.XXXXXX) || die "could not create restore workspace"
 	trap "rm -rf '$stage'" EXIT
+	skipped_file="$stage/skipped"
+	warnings_file="$stage/warnings"
+	apply_log="$stage/apply.log"
+	: > "$skipped_file"
+	: > "$warnings_file"
 	tar -tf "$1" > "$stage/list" || die "invalid backup archive"
 	[ -s "$stage/list" ] || die "empty backup archive"
 	while IFS= read -r entry; do
@@ -45,15 +50,38 @@ restore() (
 	chmod 600 /etc/config/bettbox || die "could not secure restored configuration"
 	if [ -f "$stage/etc/bettbox/nodes.json" ]; then
 		[ ! -L /etc/bettbox/nodes.json ] || die "restore target must not be a symbolic link"
-		cp -p "$stage/etc/bettbox/nodes.json" /etc/bettbox/nodes.json || die "restore node library failed"
-		chmod 600 /etc/bettbox/nodes.json || die "could not secure restored node library"
+		if ucode -e 'import {readfile} from "fs"; let v = json(readfile(ARGV[0])); if (type(v) != "object") exit(1);' "$stage/etc/bettbox/nodes.json" >/dev/null 2>&1; then
+			cp -p "$stage/etc/bettbox/nodes.json" /etc/bettbox/nodes.json || die "restore node library failed"
+			chmod 600 /etc/bettbox/nodes.json || die "could not secure restored node library"
+		else
+			printf 'nodes.json\t节点库 JSON 格式无效，已跳过\n' >> "$skipped_file"
+		fi
 	fi
-	local directory
+	local directory f base
 	for directory in profiles scripts rules homebound; do
 		if [ -d "$stage/etc/bettbox/$directory" ]; then
 			[ ! -L "$BETTBOX_ETC/$directory" ] || die "restore target must not be a symbolic link"
 			mkdir -p "$BETTBOX_ETC/$directory" || die "restore directory failed"
-			cp -R "$stage/etc/bettbox/$directory/." "$BETTBOX_ETC/$directory/" || die "restore files failed"
+			if [ "$directory" = "profiles" ]; then
+				for f in "$stage/etc/bettbox/profiles/"*; do
+					[ -e "$f" ] || continue
+					base=$(basename "$f")
+					case "$base" in
+						*.yaml|*.yml)
+							if [ -s "$f" ] && yq -e 'tag == "!!map" and ((.proxies | tag == "!!seq") or (.["proxy-providers"] | tag == "!!map") or (.rules | tag == "!!seq"))' "$f" >/dev/null 2>&1; then
+								cp -p "$f" "$BETTBOX_ETC/profiles/$base" || printf '%s\t复制订阅文件失败，已跳过\n' "$base" >> "$skipped_file"
+							else
+								printf '%s\t订阅 YAML 格式无效，已跳过\n' "$base" >> "$skipped_file"
+							fi
+							;;
+						*)
+							cp -R "$f" "$BETTBOX_ETC/profiles/$base" || printf '%s\t复制文件失败，已跳过\n' "$base" >> "$skipped_file"
+							;;
+					esac
+				done
+			else
+				cp -R "$stage/etc/bettbox/$directory/." "$BETTBOX_ETC/$directory/" || die "restore files failed"
+			fi
 			if [ "$directory" = "homebound" ]; then
 				chmod 700 "$BETTBOX_ETC/homebound" 2>/dev/null || true
 				chmod 600 "$BETTBOX_ETC/homebound/"*.pem 2>/dev/null || true
@@ -61,7 +89,31 @@ restore() (
 		fi
 	done
 	sh /usr/libexec/bettbox/router-settings.sh || die "restore settings migration failed"
-	/usr/bin/bettbox apply-service || die "restored configuration could not be applied"
+	local active_sid fallback_sid cand
+	active_sid=$(uci_get bettbox.config.profile)
+	if [ -n "$active_sid" ] && [ ! -s "$(profile_file "$active_sid")" ]; then
+		fallback_sid=''
+		for cand in $(uci -q show bettbox | sed -n "s/^bettbox\.\([A-Za-z0-9_-]*\)=subscription$/\1/p"); do
+			if [ -s "$(profile_file "$cand")" ]; then
+				fallback_sid="$cand"
+				break
+			fi
+		done
+		if [ -n "$fallback_sid" ]; then
+			uci -q set "bettbox.config.profile=$fallback_sid"
+			uci commit bettbox
+			printf '原当前订阅 %s 缺失或无效，已自动切换至 %s\n' "$active_sid" "$fallback_sid" >> "$warnings_file"
+		else
+			uci -q set "bettbox.config.enabled=0"
+			uci commit bettbox
+			printf '无可用有效订阅，已暂时关闭核心自启\n' >> "$warnings_file"
+		fi
+	fi
+	if ! /usr/bin/bettbox apply-service > "$apply_log" 2>&1; then
+		applied=false
+		apply_err=$(tail -n 12 "$apply_log" | tr '\r' ' ')
+		printf '配置已写入，但应用服务失败，请查看详情\n' >> "$warnings_file"
+	fi
 	if [ "$(uci_get bettbox.home.enabled)" = "1" ]; then
 		/etc/init.d/bettbox-home enable 2>/dev/null || true
 		/etc/init.d/bettbox-home restart 2>/dev/null || true
@@ -77,6 +129,27 @@ restore() (
 		/etc/init.d/bettbox-sub disable 2>/dev/null || true
 	fi
 	log "restored from $1"
+	ucode -e '
+		import { readfile } from "fs";
+		let skipped = [];
+		for (let line in split(readfile(ARGV[0]) ?? "", "\n")) {
+			if (!length(trim(line))) continue;
+			let parts = split(line, "\t");
+			push(skipped, { file: parts[0] ?? "", reason: parts[1] ?? "已跳过" });
+		}
+		let warnings = [];
+		for (let line in split(readfile(ARGV[1]) ?? "", "\n")) {
+			let t = trim(line);
+			if (length(t)) push(warnings, t);
+		}
+		print(sprintf("%J\n", {
+			ok: true,
+			applied: ARGV[2] == "true",
+			apply_error: ARGV[3] ?? "",
+			skipped: skipped,
+			warnings: warnings
+		}));
+	' "$skipped_file" "$warnings_file" "$applied" "$apply_err"
 )
 
 # ---------- WebDAV ----------

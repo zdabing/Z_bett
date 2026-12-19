@@ -61,18 +61,25 @@ function api_raw(method, path, body) {
 		return { status: 500, body: null, raw: 'could not create request workspace' };
 	let bf = dir + '/body';
 	let cf = dir + '/code';
+	let rf = dir + '/req';
 	// busybox timeout guard: a wedged curl inside rpcd blocks every ubus call
 	let cmd = sprintf('timeout %d curl -sS -m %d -o %s -w "%%{http_code}" -X %s -H %s',
 		(method == 'GET' ? 7 : 17),
 		method == 'GET' ? 5 : 15,
 		shellquote(bf), method, shellquote('Authorization: Bearer ' + secret));
-	if (body != null && length(body) > 0)
-		cmd += sprintf(" -H 'Content-Type: application/json' --data-binary %s", shellquote(body));
+	if (body != null && length(body) > 0) {
+		if (writefile(rf, body) == null) {
+			system('rmdir ' + shellquote(dir));
+			return { status: 500, body: null, raw: 'could not stage request body' };
+		}
+		cmd += sprintf(" -H 'Content-Type: application/json' --data-binary %s", shellquote('@' + rf));
+	}
 	cmd += sprintf(' %s > %s 2>/dev/null', shellquote('http://' + host + ':' + port + path), shellquote(cf));
 	system(cmd);
 
 	let status = int(trim(readfile(cf) ?? '')) ?? 0;
 	let raw = readfile(bf) ?? '';
+	unlink(rf);
 	unlink(cf);
 	unlink(bf);
 	system('rmdir ' + shellquote(dir));
@@ -81,8 +88,40 @@ function api_raw(method, path, body) {
 	return { status: status, body: parsed, raw: (parsed == null) ? raw : null };
 }
 
+function profile_node_count(sid, s, file, cache) {
+	if (s.merge_members && length(s.merge_members))
+		return int(s.merge_proxies) ?? 0;
+	let stored = int(s.node_count) ?? 0;
+	if (stored > 0)
+		return stored;
+	let st = access(file) ? stat(file) : null;
+	if (!st)
+		return 0;
+	let sig = sprintf('%s:%s', st.mtime ?? 0, st.size ?? 0);
+	let hit = cache.data[sid];
+	if (type(hit) == 'object' && hit.sig == sig && type(hit.count) == 'int')
+		return hit.count;
+	let count = 0;
+	let res = run_result('timeout 4 yq -r ' + shellquote('(.proxies // []) | length') + ' ' + shellquote(file));
+	if (res.ok) {
+		let parsed = int(trim(res.text));
+		if (parsed != null && parsed >= 0)
+			count = parsed;
+	}
+	cache.data[sid] = { sig: sig, count: count };
+	cache.dirty = true;
+	return count;
+}
+
 function profile_list() {
 	let profiles = [];
+	let cache_path = '/tmp/bettbox-nodecount.json';
+	let cache_data = {};
+	try {
+		let parsed = json(readfile(cache_path));
+		if (type(parsed) == 'object') cache_data = parsed;
+	} catch (e) {}
+	let cache = { data: cache_data, dirty: false };
 	cursor().foreach('bettbox', 'subscription', (s) => {
 		let sid = s['.name'];
 		let file = '/etc/bettbox/profiles/' + sid + '.yaml';
@@ -94,6 +133,7 @@ function profile_list() {
 			merge_prefix: s.merge_prefix ?? '',
 			merge_proxies: int(s.merge_proxies) ?? 0,
 			merge_groups: int(s.merge_groups) ?? 0,
+			node_count: profile_node_count(sid, s, file, cache),
 			auto_update: (s.auto_update == '1'),
 			update_interval: int(s.update_interval) ?? 1440,
 			use_script: (s.use_script == '1'),
@@ -112,9 +152,13 @@ function profile_list() {
 			sub_download: int(s.sub_download) ?? 0,
 			sub_total: int(s.sub_total) ?? 0,
 			sub_expire: int(s.sub_expire) ?? 0,
+			sub_metered: (s.sub_metered == '1'),
 			file: access(file) ? file : null
 		});
 	});
+	if (cache.dirty) {
+		try { writefile(cache_path, sprintf('%J', cache.data)); } catch (e) {}
+	}
 	return profiles;
 }
 
@@ -605,7 +649,18 @@ return {
 				if ((action == 'create' || action == 'restore') && !valid_path(f))
 					return { error: 'invalid file path' };
 				let cmd = '/usr/libexec/bettbox/backup.sh ' + action + ((f && (action == 'create' || action == 'restore')) ? ' ' + shellquote(f) : '');
-				return run_result(cmd + ' 2>&1');
+				let res = run_result(cmd + ' 2>&1');
+				if (action == 'restore') {
+					let lines = split(trim(res.text ?? ''), '\n');
+					if (length(lines) > 0) {
+						try {
+							let report = json(lines[length(lines) - 1]);
+							if (type(report) == 'object')
+								res.report = report;
+						} catch (e) {}
+					}
+				}
+				return res;
 			}
 		},
 		get_nodes: {
@@ -676,6 +731,34 @@ return {
 					if (type(parsed) == 'object') return parsed;
 				} catch (e) {}
 				return { ok: false, error: trim(res.text) || '删除节点失败' };
+			}
+		},
+		del_nodes: {
+			args: { ids_json: '' },
+			call: function(request) {
+				let payload = request.args.ids_json;
+				if (type(payload) != 'string' || length(payload) > 32768)
+					return { ok: false, error: '批量删除参数无效' };
+				let ids = null;
+				try { ids = json(payload); } catch (e) { ids = null; }
+				if (type(ids) != 'array' || length(ids) == 0 || length(ids) > 512)
+					return { ok: false, error: '批量删除列表必须为 1 至 512 项数组' };
+				for (let id in ids)
+					if (!match(id ?? '', /^node_[A-Za-z0-9_-]+$/))
+						return { ok: false, error: '批量删除列表包含无效 ID' };
+				let dir = trim(run('umask 077; mktemp -d /tmp/bettbox-nodes.XXXXXX'));
+				if (!match(dir, /^\/tmp\/bettbox-nodes\.[A-Za-z0-9]+$/))
+					return { ok: false, error: '无法创建批量删除工作区' };
+				let res = { ok: false, text: '无法写入批量删除数据' };
+				if (writefile(dir + '/ids.json', payload) != null)
+					res = run_result('ucode /usr/libexec/bettbox/node-store.uc delete-batch ' + shellquote(dir + '/ids.json'));
+				unlink(dir + '/ids.json');
+				system('rmdir ' + shellquote(dir));
+				try {
+					let parsed = json(res.text);
+					if (type(parsed) == 'object') return parsed;
+				} catch (e) {}
+				return { ok: false, error: trim(res.text) || '批量删除节点失败' };
 			}
 		},
 		reorder_nodes: {

@@ -18,6 +18,9 @@ var SCHEMA = [
 		{ opt: 'ipv6', kind: 'flag', label: _('IPv6') },
 		{ opt: 'watchdog', kind: 'flag', label: _('看门狗'), sub: _('健康检查失败自动重启内核') },
 		{ opt: 'traffic_history', kind: 'flag', label: _('记录历史流量') },
+		{ opt: 'delay_history', kind: 'flag', def: '1', label: _('记录延迟历史'), sub: _('本地保留节点测速样本以计算可用率、中位延迟与健康度评分') },
+		{ opt: 'smart_pick', kind: 'flag', def: '0', label: _('智能接管自动选择'), sub: _('基于健康度评分接管内核 url-test 自动切换（需开启延迟历史）') },
+		{ opt: 'smart_sensitivity', kind: 'list', label: _('智能切换灵敏度'), list: [ ['lazy', _('稳健（较少切换）')], ['balanced', _('均衡（推荐）')], ['active', _('积极（快速响应）')] ], ph: 'balanced' },
 		{ opt: 'close_connections', kind: 'flag', def: '1', label: _('切换模式关闭连接'), sub: _('切换规则 / 全局 / 直连模式时自动断开现有连接') }
 	] },
 	{ category: 'network', section: 'config', icon: 'shield', title: _('透明代理与端口'), opts: [
@@ -50,6 +53,7 @@ var SCHEMA = [
 		{ opt: 'external_controller', kind: 'value', label: _('控制 API 监听'), ph: '127.0.0.1:9097' },
 		{ opt: 'secret', kind: 'value', label: _('控制 API 密钥'), pass: true },
 		{ opt: 'test_url', kind: 'value', label: _('测延迟 URL'), ph: 'https://www.gstatic.com/generate_204' },
+		{ opt: 'override_test_url', kind: 'flag', def: '0', label: _('测速链接覆盖配置'), sub: _('关闭时优先使用订阅/策略组自带测速地址；开启后统一强制使用上方测延迟 URL') },
 		{ opt: 'test_interval', kind: 'value', label: _('自动测速间隔 (秒)'), ph: _('留空沿用订阅默认（如 600）') },
 		{ opt: 'test_tolerance', kind: 'value', label: _('延迟容差 (ms)'), ph: _('留空沿用订阅默认（如 50）') },
 		{ opt: 'geo_update_interval', kind: 'value', label: _('Geo 更新间隔 (小时)') },

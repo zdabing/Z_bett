@@ -6,10 +6,12 @@
 'require bettbox.core as Core';
 'require bettbox.ui as UI';
 'require bettbox.qrcode as QRCode';
+'require bettbox.delay-stability as DelayStability';
 
 var getStatus = rpc.declare({ object: 'bettbox', method: 'get_status' });
 var serviceAction = rpc.declare({ object: 'bettbox', method: 'service_action', params: ['action'] });
 var importNodesRPC = rpc.declare({ object: 'bettbox', method: 'import_nodes', params: ['content'] });
+var commitRPC = rpc.declare({ object: 'uci', method: 'commit', params: ['config'] });
 
 function encode(value) {
 	return encodeURIComponent(value).replace(/[!'()*]/g, function(c) {
@@ -266,10 +268,20 @@ return view.extend({
 		var profileKey = 'proxy-expanded-v4:' + (uci.get('bettbox', 'config', 'profile') || 'default');
 		var viewMode = stored('proxy-view', 'cards'), sortMode = stored('proxy-sort', 'default');
 		if (['cards', 'list'].indexOf(viewMode) < 0) viewMode = 'cards';
-		if (['default', 'delay', 'name'].indexOf(sortMode) < 0) sortMode = 'default';
-		var testURL = stored('test-url', uci.get('bettbox', 'config', 'test_url') || 'https://www.gstatic.com/generate_204');
+		if (['default', 'delay', 'health', 'name'].indexOf(sortMode) < 0) sortMode = 'default';
+		var testURL = uci.get('bettbox', 'config', 'test_url') || stored('test-url', 'https://www.gstatic.com/generate_204');
+		var overrideTestURL = uci.get('bettbox', 'config', 'override_test_url') === '1';
+		var delayHistoryEnabled = uci.get('bettbox', 'config', 'delay_history') !== '0';
+		var smartPickEnabled = uci.get('bettbox', 'config', 'smart_pick') === '1';
+		var smartSensLabel = ({ lazy: '稳健', balanced: '均衡', active: '积极' })[uci.get('bettbox', 'config', 'smart_sensitivity') || 'balanced'] || '均衡';
+		var rankings = new Map();
+		function effectiveTestURL(group) {
+			if (!overrideTestURL && group && typeof group.testUrl === 'string' && /^https?:\/\//i.test(group.testUrl.trim()))
+				return group.testUrl.trim();
+			return testURL;
+		}
 		if (!document.getElementById('bettbox-proxy-state-css'))
-			document.head.appendChild(E('link', { id: 'bettbox-proxy-state-css', rel: 'stylesheet', href: L.resource('bettbox/proxy-state.css') + '?v=20261202-2' }));
+			document.head.appendChild(E('link', { id: 'bettbox-proxy-state-css', rel: 'stylesheet', href: L.resource('bettbox/proxy-state.css') + '?v=20261219-1' }));
 		var host = E('div', { 'class': 'v4-groups', 'aria-live': 'off' });
 		var banner = E('div', { 'class': 'v4-connection-state', role: 'status', hidden: true });
 		var count = E('span', { 'class': 'v4-group-count' }, '—');
@@ -288,6 +300,7 @@ return view.extend({
 		var sort = E('select', { 'class': 'field', 'aria-label': '节点排序' }, [
 			E('option', { value: 'default' }, '默认排序'),
 			E('option', { value: 'delay' }, '延迟优先'),
+			E('option', { value: 'health' }, '健康度优先'),
 			E('option', { value: 'name' }, '名称排序')
 		]);
 		sort.value = sortMode;
@@ -324,10 +337,10 @@ return view.extend({
 				});
 			} catch(e) {}
 		}
-		function stateFor(proxy) {
+		function stateFor(proxy, group) {
 			var last = target(proxy);
 			if (!last) return { status: 'error', error: '策略组出口形成循环' };
-			var key = requestKey(last), pending = requests.get(key);
+			var key = requestKey(last, effectiveTestURL(group)), pending = requests.get(key);
 			if (pending && pending.aliases.has(proxy.name)) return { status: pending.running ? 'testing' : 'queued' };
 			if (results.has(key)) return results.get(key);
 			var history = last.history || [], item = history[history.length - 1];
@@ -354,21 +367,62 @@ return view.extend({
 					96 + Math.ceil(group.all.length / (group.all.length === 4 ? 4 : 3)) * 94 : 90;
 			});
 		}
+		function rankingMembersFor(group) {
+			var url = effectiveTestURL(group);
+			return children(group).map(function(member) {
+				var last = target(member);
+				return last && testable(member) ? { name: member.name, proxy: last.name, url: url } : null;
+			}).filter(Boolean);
+		}
+		function refreshRankings() {
+			if (!delayHistoryEnabled || offline || disposed || !groups.length) return;
+			var generation = dataGeneration;
+			var members = [];
+			var seen = new Set();
+			groups.forEach(function(group) {
+				rankingMembersFor(group).forEach(function(item) {
+					var key = item.url + '::' + item.proxy;
+					if (!seen.has(key)) {
+						seen.add(key);
+						members.push({ name: key, proxy: item.proxy, url: item.url });
+					}
+				});
+			});
+			if (!members.length) return;
+			DelayStability.fetchRanking(members).then(function(map) {
+				if (disposed || generation !== dataGeneration) return;
+				rankings = map;
+				if (sortMode === 'health') draw(); else updateTests();
+			});
+		}
 		function filteredNodes(group) {
 			var matchesGroup = group.name.toLowerCase().indexOf(filter) >= 0;
 			var list = children(group).filter(function(proxy) {
 				return !filter || matchesGroup || (proxy.name + ' ' + proxy.type).toLowerCase().indexOf(filter) >= 0;
 			});
 			if (sortMode === 'delay') list.sort(function(a, b) {
-				var x = stateFor(a), y = stateFor(b);
+				var x = stateFor(a, group), y = stateFor(b, group);
 				return (x.status === 'success' ? x.delay : Infinity) - (y.status === 'success' ? y.delay : Infinity);
 			});
+			if (sortMode === 'health') {
+				var groupUrl = effectiveTestURL(group);
+				list.sort(function(a, b) {
+					var la = target(a), lb = target(b);
+					var rx = la ? rankings.get(groupUrl + '::' + la.name) : null;
+					var ry = lb ? rankings.get(groupUrl + '::' + lb.name) : null;
+					var sx = rx && rx.stats && typeof rx.stats.score === 'number' ? rx.stats.score : -1;
+					var sy = ry && ry.stats && typeof ry.stats.score === 'number' ? ry.stats.score : -1;
+					if (sy !== sx) return sy - sx;
+					var x = stateFor(a, group), y = stateFor(b, group);
+					return (x.status === 'success' ? x.delay : Infinity) - (y.status === 'success' ? y.delay : Infinity);
+				});
+			}
 			if (sortMode === 'name') list.sort(function(a, b) { return a.name.localeCompare(b.name, 'zh-CN', { numeric: true }); });
 			return list;
 		}
-		function latency(proxy) {
+		function latency(proxy, group) {
 			if (!testable(proxy)) return E('span', { 'class': 'v4-untestable', title: '此出口不支持连通性测试' }, '—');
-			var state = stateFor(proxy);
+			var state = stateFor(proxy, group);
 			var label = state.status === 'testing' ? '检测中' : state.status === 'queued' ? '排队中' :
 				state.status === 'success' ? state.delay + ' ms' : state.status === 'timeout' ? '超时' :
 				state.status === 'error' ? '失败' : '测试';
@@ -378,7 +432,7 @@ return view.extend({
 				title: state.error || '单独测试此出口'
 			}, [UI.icon(state.status === 'testing' || state.status === 'queued' || state.status === 'timeout' ? 'refresh' : 'bolt'), E('span', {}, label)]);
 			button.disabled = offline || state.status === 'testing' || state.status === 'queued';
-			button.addEventListener('click', function(event) { event.stopPropagation(); testOne(proxy); });
+			button.addEventListener('click', function(event) { event.stopPropagation(); testOne(proxy, false, group); });
 			return button;
 		}
 		function shareable(proxy) {
@@ -428,15 +482,32 @@ return view.extend({
 				body.replaceChildren(E('p', { 'class': 'v4-state-error', style: 'margin:0' }, '读取失败：' + (err.message || err)));
 			});
 		}
-		function nodeFooter(proxy) {
+		function nodeFooter(proxy, group) {
 			var parts = [E('span', { 'class': 'v4-protocol' }, proxy.type || '—')];
+			if (delayHistoryEnabled && group && testable(proxy)) {
+				var lastTarget = target(proxy);
+				var groupUrl = effectiveTestURL(group);
+				var ranked = lastTarget ? rankings.get(groupUrl + '::' + lastTarget.name) : null;
+				if (ranked && ranked.stats) {
+					var badge = DelayStability.scoreBadge(ranked.stats, function() {
+						if (!lastTarget) return;
+						DelayStability.openHistoryModal({
+							name: lastTarget.name,
+							url: groupUrl,
+							member: proxy.name,
+							members: rankingMembersFor(group)
+						});
+					}, proxy.name);
+					if (badge) parts.push(badge);
+				}
+			}
 			if (shareable(proxy)) {
 				var infoBtn = UI.button('', function(event) { event.stopPropagation(); showProxyConfig(proxy); }, 'bb-icon-only v4-node-info', 'code');
 				infoBtn.setAttribute('aria-label', '查看 ' + proxy.name + ' 配置与分享');
 				infoBtn.setAttribute('title', '配置信息 / 分享');
 				parts.push(infoBtn);
 			}
-			parts.push(latency(proxy));
+			parts.push(latency(proxy, group));
 			return parts;
 		}
 		function nodeCard(group, proxy) {
@@ -448,10 +519,10 @@ return view.extend({
 			if (selected) choose.appendChild(E('span', { 'class': 'v4-selected-mark' }, UI.icon('check')));
 			choose.disabled = offline || selecting.has(group.name);
 			choose.addEventListener('click', function() { selectNode(group, proxy); });
-			var card = E('article', { 'class': 'v4-node' + (selected ? ' selected' : ''), 'data-proxy-name': proxy.name }, [
-				choose, E('div', { 'class': 'v4-node-footer' }, nodeFooter(proxy))
+			var card = E('article', { 'class': 'v4-node' + (selected ? ' selected' : ''), 'data-proxy-name': proxy.name, 'data-group-owner': group.name }, [
+				choose, E('div', { 'class': 'v4-node-footer' }, nodeFooter(proxy, group))
 			]);
-			card.addEventListener('contextmenu', function(event) { event.preventDefault(); if (!offline) testOne(proxy); });
+			card.addEventListener('contextmenu', function(event) { event.preventDefault(); if (!offline) testOne(proxy, false, group); });
 			return card;
 		}
 		function nodeGrid(group, list) {
@@ -497,6 +568,7 @@ return view.extend({
 				E('span', { 'class': 'v4-group-icon' }, iconFor(group)), E('span', { 'class': 'v4-group-copy' }, [
 					E('span', { 'class': 'v4-group-title-row' }, [E('strong', { 'class': 'v4-group-title' }, displayName(group)),
 						E('span', { 'class': 'v4-group-type' }, group.type || ''),
+						(smartPickEnabled && group.type === 'URLTest') ? E('span', { 'class': 'v4-smart-badge', title: '智能接管已开启 · 灵敏度：' + smartSensLabel }, '智能接管') : document.createTextNode(''),
 						E('span', { 'class': 'v4-node-count' }, String(list.length === group.all.length ? list.length : list.length + '/' + group.all.length))]), currentChain(group)
 				])]);
 			toggle.addEventListener('click', function() {
@@ -595,8 +667,8 @@ return view.extend({
 		function updateTests() {
 			if (disposed) return;
 			Array.from(host.querySelectorAll('[data-proxy-name]')).forEach(function(card) {
-				var proxy = get(card.dataset.proxyName), footer = card.querySelector('.v4-node-footer');
-				footer.replaceChildren.apply(footer, nodeFooter(proxy));
+				var proxy = get(card.dataset.proxyName), group = card.dataset.groupOwner ? get(card.dataset.groupOwner) : null, footer = card.querySelector('.v4-node-footer');
+				footer.replaceChildren.apply(footer, nodeFooter(proxy, group));
 			});
 			Array.from(host.querySelectorAll('[data-test-group]')).forEach(function(button) {
 				var group = get(button.dataset.testGroup), testing = groupTests.has(group.name);
@@ -635,13 +707,13 @@ return view.extend({
 				if (sortMode === 'delay') draw(); else updateTests();
 			});
 		}
-		function testOne(proxy, reuse) {
+		function testOne(proxy, reuse, group) {
 			if (offline || disposed || !testable(proxy)) return Promise.resolve();
-			var last = target(proxy), key = requestKey(last), entry = requests.get(key);
+			var last = target(proxy), url = effectiveTestURL(group), key = requestKey(last, url), entry = requests.get(key);
 			if (entry) { entry.aliases.add(proxy.name); if (!enqueueDepth) updateTests(); return entry.promise; }
 			var cached = results.get(key);
 			if (reuse === true && reuseSeconds > 0 && cached && cached.status === 'success' && cached.time <= Date.now() && Date.now() - cached.time < reuseSeconds * 1000) return Promise.resolve();
-			entry = { key: key, target: last, url: testURL, aliases: new Set([proxy.name]), running: false };
+			entry = { key: key, target: last, url: url, aliases: new Set([proxy.name]), running: false };
 			entry.promise = new Promise(function(resolve) { entry.resolve = resolve; });
 			requests.set(key, entry); queue.push(entry);
 			if (!enqueueDepth) { updateTests(); pump(); }
@@ -652,10 +724,10 @@ return view.extend({
 			if (groupTests.has(group.name)) return groupTests.get(group.name);
 			var tasks;
 			enqueueDepth++;
-			try { tasks = children(group).map(function(proxy) { return testOne(proxy, true); }); }
+			try { tasks = children(group).map(function(proxy) { return testOne(proxy, true, group); }); }
 			finally { enqueueDepth--; }
 			var pending = Promise.all(tasks).finally(function() {
-				if (groupTests.get(group.name) === pending) groupTests.delete(group.name); updateTests();
+				if (groupTests.get(group.name) === pending) groupTests.delete(group.name); updateTests(); refreshRankings();
 			});
 			groupTests.set(group.name, pending); updateTests(); pump(); return pending;
 		}
@@ -685,14 +757,63 @@ return view.extend({
 		}
 		function settings() {
 			var input = E('input', { 'class': 'field', type: 'url', value: testURL, 'aria-label': '测试地址' });
-			var reuse = E('select', { 'class': 'field', 'aria-label': '批量结果复用' }, [0,30,60,300].map(function(n) { return E('option', { value: String(n) }, n ? n + ' 秒' : '每次重新检测'); })); reuse.value = String(reuseSeconds);
-			UI.modal('测试设置', [UI.field('测试地址', input), UI.field('批量结果复用', reuse)], [UI.button('保存', function() {
+			var overrideOn = overrideTestURL;
+			var overrideBtn = E('button', {
+				type: 'button',
+				'class': 'switch' + (overrideOn ? '' : ' off'),
+				role: 'switch',
+				'aria-checked': String(overrideOn),
+				'aria-label': '覆盖配置测速链接'
+			});
+			overrideBtn.addEventListener('click', function() {
+				overrideOn = !overrideOn;
+				overrideBtn.classList.toggle('off', !overrideOn);
+				overrideBtn.setAttribute('aria-checked', String(overrideOn));
+			});
+			var reuse = E('select', { 'class': 'field', 'aria-label': '批量结果复用' }, [0,30,60,300].map(function(n) { return E('option', { value: String(n) }, n ? n + ' 秒' : '每次重新检测'); }));
+			reuse.value = String(reuseSeconds);
+			var usageText = E('span', {}, '延迟历史：正在读取…');
+			var clearBtn = UI.button('清空延迟历史', function() {
+				if (!window.confirm('确定清空全部已保存的延迟历史与健康度评分？')) return;
+				return DelayStability.clearHistory().then(function() {
+					rankings = new Map();
+					usageText.textContent = '延迟历史：0 个样本 · 0 B';
+					ui.addNotification(null, E('p', {}, '已清空延迟历史记录'), 'info');
+					draw();
+				});
+			}, 'danger small', 'close');
+			UI.modal('测试设置', [
+				UI.field('测试地址', input),
+				E('div', { 'class': 'bb-test-override-row' }, [
+					E('div', {}, [
+						E('strong', { style: 'font-size:13px;display:block' }, '覆盖配置测速链接'),
+						E('span', { 'class': 'small muted' }, '关闭时优先使用订阅/策略组自带 testUrl')
+					]),
+					overrideBtn
+				]),
+				UI.field('批量结果复用', reuse),
+				E('div', { 'class': 'bb-test-usage-row' }, [usageText, clearBtn])
+			], [UI.button('保存', function() {
 				var address = input.value.trim();
 				try { if (!/^https?:$/.test(new URL(address).protocol)) throw new Error(); }
 				catch(e) { throw new Error('请输入有效的 http(s) 测试地址'); }
-				if (address !== testURL) cancelTests();
-				testURL = address; reuseSeconds = Number(reuse.value); persist('proxy-test-reuse', String(reuseSeconds)); persist('test-url', address); ui.hideModal(); draw();
+				if (address !== testURL || overrideOn !== overrideTestURL) cancelTests();
+				testURL = address;
+				overrideTestURL = overrideOn;
+				reuseSeconds = Number(reuse.value);
+				persist('proxy-test-reuse', String(reuseSeconds));
+				uci.set('bettbox', 'config', 'test_url', address);
+				uci.set('bettbox', 'config', 'override_test_url', overrideOn ? '1' : '0');
+				return uci.save().then(function() { return commitRPC('bettbox'); }).then(function() {
+					ui.hideModal();
+					ui.addNotification(null, E('p', {}, '测试设置已保存（手工测速即时生效；内核自动测速需重新应用配置后生效）'), 'info');
+					draw();
+					refreshRankings();
+				});
 			}, 'primary', 'save'), UI.button('取消', ui.hideModal)]);
+			DelayStability.fetchUsage().then(function(u) {
+				usageText.textContent = '延迟历史：' + (u.points || 0) + ' 个样本 · ' + UI.bytes(u.size || 0);
+			});
 		}
 		function connectionError(error, message) {
 			var code = error && error.httpStatus;
@@ -735,7 +856,7 @@ return view.extend({
 					return proxy && proxy.name !== 'GLOBAL' && !proxy.hidden && Array.isArray(proxy.all);
 				});
 				serviceState = 'live'; startError = ''; proxies = next; snapshot = true; offline = false; lastSuccess = Date.now(); banner.hidden = true;
-				initializeLayout(); host.classList.remove('stale'); draw(); pump();
+				initializeLayout(); host.classList.remove('stale'); draw(); pump(); refreshRankings();
 			}).catch(function(error) {
 				if (generation !== dataGeneration) return;
 				offline = true; connectionError(error);

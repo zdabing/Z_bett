@@ -1,0 +1,30 @@
+From: Bettbox for OpenWrt contributors
+Subject: [PATCH] Use upstream forked mipstack and sing-tun for TUN writeback
+
+Upstream Bettbox v1.20.5 declares these replace directives in core/go.mod
+rather than core/Clash.Meta/go.mod. OpenWrt builds core/Clash.Meta directly,
+so mirror both replace directives and their go.sum entries here.
+
+--- a/go.mod
++++ b/go.mod
+@@ -156,3 +156,7 @@
+ 
+ // for https://github.com/golang/protobuf/issues/1704
+ replace google.golang.org/protobuf => github.com/metacubex/protobuf-go v0.0.0-20260306035419-7ceee0674686
++
++replace github.com/metacubex/mipstack => github.com/appshubcc/mipstack v0.0.0-20261218025531-8ce5fbc0ca43
++
++replace github.com/metacubex/sing-tun => github.com/appshubcc/sing-tun v0.4.31-0.20261218025700-023886007adb
+--- a/go.sum
++++ b/go.sum
+@@ -12,6 +12,10 @@
+ github.com/alecthomas/repr v0.4.0 h1:GhI2A8MACjfegCPVq9f1FLvIBS+DrQ2KQBFZP1iFzXc=
+ github.com/andybalholm/brotli v1.1.1 h1:PR2pgnyFznKEugtsUo0xLdDop5SKXd5Qf5ysW+7XdTA=
+ github.com/andybalholm/brotli v1.1.1/go.mod h1:05ib4cKhjx3OQYUY22hTVd34Bc8upXjOLL2rKwwZBoA=
++github.com/appshubcc/mipstack v0.0.0-20261218025531-8ce5fbc0ca43 h1:T7N2GkBfBSuDOEACcgHfRvi2N3w1Hu1Xv5zvuHoXfGA=
++github.com/appshubcc/mipstack v0.0.0-20261218025531-8ce5fbc0ca43/go.mod h1:+bbwALZI0pbi2auSG5A3ptdpV2DZ2eLObziXo+P7oj0=
++github.com/appshubcc/sing-tun v0.4.31-0.20261218025700-023886007adb h1:LAAw/8EMXBeH+hYztTrOPKUXp5y9lUFqkklqcrbMjuA=
++github.com/appshubcc/sing-tun v0.4.31-0.20261218025700-023886007adb/go.mod h1:1ortIbYZmreHvYtLqWSpvd66Ei/OJy+QWP69tRuvtkA=
+ github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=
+ github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
+ github.com/blang/semver v3.5.1+incompatible/go.mod h1:kRBLl5iJ+tD4TcOOxsy/0fnwebNt5EWlYSAyrTnjyyk=

@@ -8,7 +8,7 @@ must initialize with every config load and hot reload.
 
 --- a/hub/executor/executor.go
 +++ b/hub/executor/executor.go
-@@ -112,10 +112,10 @@
+@@ -115,10 +115,10 @@
  	updateGeneral(cfg.General, true)
  	updateDNS(cfg.DNS, cfg.General.IPv6)
  	updateNTP(cfg.NTP) // initialize NTP after DNS because an NTP server may be a hostname.

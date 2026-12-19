@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0
-// Bettbox v1.20.4 (5ddc7f0), core/nodes.go.
+// Bettbox v1.20.5 (1424c80), core/nodes.go.
 package bettbox
 
 import (
@@ -20,12 +20,13 @@ import (
 )
 
 type PatchNode struct {
-	Proxy   map[string]any `json:"proxy"`
-	Dialer  string         `json:"dialer"`
-	Groups  []string       `json:"groups"`
-	Beside  string         `json:"beside"`
-	Regions bool           `json:"regions"`
-	Landing bool           `json:"landing"`
+	Proxy    map[string]any `json:"proxy"`
+	Dialer   string         `json:"dialer"`
+	Groups   []string       `json:"groups"`
+	Beside   string         `json:"beside"`
+	Regions  bool           `json:"regions"`
+	Landing  bool           `json:"landing"`
+	Scripted bool           `json:"scripted"`
 }
 
 type ParseNodesResult struct {
@@ -37,6 +38,7 @@ type ParseNodesResult struct {
 const (
 	regionMarker      = "x-region"
 	regionNodesMarker = "x-region-nodes"
+	nodeMarker        = "x-node"
 )
 
 var nodeProtectedProxyNames = []string{"DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE"}
@@ -212,10 +214,82 @@ func uniqueLibraryNodeName(name string, used map[string]bool) string {
 	return candidate
 }
 
-func stripGroupRegionMarkers(groups []map[string]any) {
+// PrependScriptNodesFile prepends library nodes (marked with x-node) before an external override script runs.
+// Preserves JSON format when the input file is JSON so bettbox-forge pipelines continue unchanged.
+func PrependScriptNodesFile(configPath, nodesPath, outPath string) error {
+	nodesData, err := os.ReadFile(nodesPath)
+	if err != nil {
+		return err
+	}
+	var nodes []PatchNode
+	if err := json.Unmarshal(nodesData, &nodes); err != nil {
+		return err
+	}
+	cfgBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	var cfg map[string]any
+	isJSON := json.Unmarshal(cfgBytes, &cfg) == nil && cfg != nil
+	if !isJSON {
+		if err := yaml.Unmarshal(cfgBytes, &cfg); err != nil || cfg == nil {
+			return errors.New("invalid config")
+		}
+	}
+	proxies := mapItems(cfg["proxies"])
+	groups := mapItems(cfg["proxy-groups"])
+	used := make(map[string]bool, len(proxies)+len(groups)+len(nodeProtectedProxyNames)+len(nodes)+1)
+	for _, name := range nodeProtectedProxyNames {
+		used[name] = true
+	}
+	used["GLOBAL"] = true
+	for _, proxy := range proxies {
+		if name, ok := proxy["name"].(string); ok {
+			used[name] = true
+		}
+	}
+	for _, group := range groups {
+		if name, ok := nodeGroupName(group); ok {
+			used[name] = true
+		}
+	}
+	prepended := make([]any, 0, len(nodes)+len(proxies))
+	for _, node := range nodes {
+		name, _ := node.Proxy["name"].(string)
+		if name == "" {
+			continue
+		}
+		proxy := maps.Clone(node.Proxy)
+		delete(proxy, "dialer-proxy")
+		proxy["name"] = uniqueLibraryNodeName(name, used)
+		proxy[nodeMarker] = name
+		prepended = append(prepended, proxy)
+	}
+	for _, proxy := range proxies {
+		prepended = append(prepended, proxy)
+	}
+	cfg["proxies"] = prepended
+	if isJSON {
+		outBytes, err := json.Marshal(cfg)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(outPath, outBytes, 0600)
+	}
+	outBytes, err := marshalYamlNode(orderedYamlNode(cfg, nil))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(outPath, outBytes, 0600)
+}
+
+func stripMarkers(proxies []map[string]any, groups []map[string]any) {
 	for _, group := range groups {
 		delete(group, regionMarker)
 		delete(group, regionNodesMarker)
+	}
+	for _, proxy := range proxies {
+		delete(proxy, nodeMarker)
 	}
 }
 
@@ -304,7 +378,7 @@ func isSelectGroup(group map[string]any) bool {
 }
 
 func patchNodesSlices(proxies []map[string]any, groupList []map[string]any, nodes []PatchNode) []map[string]any {
-	defer stripGroupRegionMarkers(groupList)
+	defer func() { stripMarkers(proxies, groupList) }()
 	if len(nodes) == 0 {
 		return proxies
 	}
@@ -315,6 +389,7 @@ func patchNodesSlices(proxies []map[string]any, groupList []map[string]any, node
 	used["GLOBAL"] = true
 	dialers := map[string]string{}
 	proxyNames := make(map[string]bool, len(proxies)+len(nodes))
+	marked := map[string][]map[string]any{}
 	for _, proxy := range proxies {
 		name, ok := proxy["name"].(string)
 		if !ok {
@@ -322,6 +397,9 @@ func patchNodesSlices(proxies []map[string]any, groupList []map[string]any, node
 		}
 		used[name] = true
 		proxyNames[name] = true
+		if original, ok := proxy[nodeMarker].(string); ok {
+			marked[original] = append(marked[original], proxy)
+		}
 		if dialer, ok := proxy["dialer-proxy"].(string); ok && dialer != "" {
 			dialers[name] = dialer
 		}
@@ -354,13 +432,24 @@ func patchNodesSlices(proxies []map[string]any, groupList []map[string]any, node
 		}
 	}
 	names := make([]string, len(nodes))
+	existing := make([]map[string]any, len(nodes))
 	renamed := make(map[string]string, len(nodes))
 	for index, node := range nodes {
 		name, _ := node.Proxy["name"].(string)
 		if name == "" {
 			continue
 		}
-		names[index] = uniqueLibraryNodeName(name, used)
+		if node.Scripted {
+			candidates := marked[name]
+			if len(candidates) == 0 {
+				continue
+			}
+			existing[index] = candidates[0]
+			marked[name] = candidates[1:]
+			names[index], _ = existing[index]["name"].(string)
+		} else {
+			names[index] = uniqueLibraryNodeName(name, used)
+		}
 		if _, ok := renamed[name]; !ok {
 			renamed[name] = names[index]
 		}
@@ -377,9 +466,13 @@ func patchNodesSlices(proxies []map[string]any, groupList []map[string]any, node
 			continue
 		}
 		original, _ := node.Proxy["name"].(string)
-		proxy := maps.Clone(node.Proxy)
-		proxy["name"] = name
-		delete(proxy, "dialer-proxy")
+		proxy := existing[index]
+		scripted := proxy != nil
+		if !scripted {
+			proxy = maps.Clone(node.Proxy)
+			proxy["name"] = name
+			delete(proxy, "dialer-proxy")
+		}
 		dialer := ""
 		if node.Dialer != "" {
 			_, isGroup := groups[node.Dialer]
@@ -446,6 +539,7 @@ func patchNodesSlices(proxies []map[string]any, groupList []map[string]any, node
 			}
 			includeAll := nodeIncludesAllProxies(group)
 			switch {
+			case scripted && (includeAll || groupHasMember(group, name)):
 			case targets[current] && !includeAll:
 				members, _ := group["proxies"].([]any)
 				pos := len(members)
@@ -461,7 +555,9 @@ func patchNodesSlices(proxies []map[string]any, groupList []map[string]any, node
 			}
 		}
 		proxyNames[name] = true
-		proxies = append(proxies, proxy)
+		if !scripted {
+			proxies = append(proxies, proxy)
+		}
 	}
 	return proxies
 }

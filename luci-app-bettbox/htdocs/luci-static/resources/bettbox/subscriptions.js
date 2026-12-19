@@ -28,9 +28,16 @@ function load(fresh) {
 	});
 }
 function mount() {
-	[['bettbox-subscriptions-css','subscriptions.css','20261210-1'],['bettbox-scripts-css','scripts.css','20261202-2']].forEach(function(item) {
+	[['bettbox-subscriptions-css','subscriptions.css','20261219-1'],['bettbox-scripts-css','scripts.css','20261202-2']].forEach(function(item) {
 		if (!document.getElementById(item[0])) document.head.appendChild(E('link', { id: item[0], rel: 'stylesheet', href: L.resource('bettbox/' + item[1]) + '?v=' + item[2] }));
 	});
+}
+function getUsageStyle() {
+	try { return localStorage.getItem('bettbox-usage-style') === 'single' ? 'single' : 'card'; }
+	catch (e) { return 'card'; }
+}
+function setUsageStyle(v) {
+	try { localStorage.setItem('bettbox-usage-style', v); } catch (e) {}
 }
 
 function pad2(n) { return n < 10 ? '0' + n : String(n); }
@@ -68,6 +75,7 @@ return baseclass.extend({
 	render: function(data) {
 		mount();
 		var profiles = data[0].profiles, scripts = data[1].scripts, nodes = (data[2] && Array.isArray(data[2].nodes)) ? data[2].nodes : [], active = uci.get('bettbox','config','profile') || '';
+		var usageStyle = getUsageStyle();
 		var searchParams = new URLSearchParams(window.location.search);
 		var urlSection = searchParams.get('section');
 		var section = urlSection === 'scripts' ? 'scripts' : (urlSection === 'nodes' ? 'nodes' : (urlSection === 'publish' ? 'publish' : 'profiles'));
@@ -81,7 +89,7 @@ return baseclass.extend({
 			if (manager) manager.dispose();
 			manager = Scripts.create({ scripts: scripts, profiles: profiles, notice: notice, onChanged: refresh, onConfigure: function(p, script) { if (script) edit(p, script); else scriptSettings(p); } });
 			if (nodeManager) nodeManager.updateData(nodes, profiles);
-			else nodeManager = Nodes.create({ nodes: nodes, profiles: profiles, notice: notice, onChanged: refresh });
+			else nodeManager = Nodes.create({ nodes: nodes, profiles: profiles, notice: notice, onChanged: refresh, onModeChange: draw });
 			if (!pubManager) pubManager = SubPublish.create({ onNotify: function(msg) { notice.textContent = msg; } });
 		}
 		function refresh() {
@@ -132,12 +140,15 @@ return baseclass.extend({
 				});
 			}).finally(function() { busy = false; draw(); });
 		}
-		function add() {
+		function add(initialMethod) {
 			var name = E('input', { 'class': 'field', placeholder: '订阅名称（可选）', 'aria-label': '订阅名称' });
 			var url = E('input', { 'class': 'field', type: 'url', placeholder: 'https://…', 'aria-label': '订阅链接' });
 			var method = E('select', { 'class': 'field', 'aria-label': '添加方式' }, [E('option', { value: 'url' }, '订阅链接'), E('option', { value: 'content' }, '粘贴导入')]);
 			var content = E('textarea', { 'class': 'field mono', rows: '7', 'aria-label': '导入内容', placeholder: '粘贴 Clash YAML、分享链接或 Base64 内容', spellcheck: 'false' });
-			var urlField = H.field('订阅链接', url), contentField = H.field('导入内容', content); contentField.hidden = true;
+			var urlField = H.field('订阅链接', url), contentField = H.field('导入内容', content);
+			method.value = initialMethod === 'content' ? 'content' : 'url';
+			urlField.hidden = method.value === 'content';
+			contentField.hidden = method.value !== 'content';
 			var error = E('div', { 'class': 'hub-error', role: 'alert' }), box;
 			method.addEventListener('change', function() { urlField.hidden = method.value === 'content'; contentField.hidden = method.value !== 'content'; error.textContent = ''; });
 			box = H.dialog('添加订阅', [H.field('名称', name), H.field('添加方式', method), urlField, contentField, error], [UI.button('取消', function() { return box.close(); }), UI.button('添加订阅', function() {
@@ -153,9 +164,10 @@ return baseclass.extend({
 			var local = !merged && /^file:\/\//.test(p.url || '');
 			var members = merged ? memberIds.map(function(id) { return byId[id] || { id: id, label: id, missing: true }; }) : [];
 			var expiryTs = merged ? members.reduce(function(min, m) {
+				if (m.sub_metered) return min;
 				var t = +m.sub_expire || 0;
 				return t > 0 && (!min || t < min) ? t : min;
-			}, 0) : (+p.sub_expire || 0);
+			}, 0) : (p.sub_metered ? 0 : (+p.sub_expire || 0));
 			var expiryText = expiryTs > 0 ? formatDate(expiryTs) : (local ? '本地文件' : '');
 			var updatedLabel = formatRelative(p.last_update);
 			var updatedTitle = p.last_update > 0 ? new Date(p.last_update * 1000).toLocaleString() : '';
@@ -163,40 +175,74 @@ return baseclass.extend({
 			var bodyNode;
 			var sublineText;
 			if (merged) {
-				bodyNode = E('div', { 'class': 'hub-merge-grid' }, members.map(function(m) {
-					var mUsed = (+m.sub_upload || 0) + (+m.sub_download || 0), mTotal = +m.sub_total || 0;
-					var mPct = mTotal > 0 ? Math.max(0, Math.min(100, mUsed / mTotal * 100)) : 0;
-					var mText = m.missing ? '成员已删除或缺失'
-						: mTotal > 0 ? UI.bytes(mUsed) + ' / ' + UI.bytes(mTotal)
-						: mUsed > 0 ? UI.bytes(mUsed) + ' / Unlimited'
-						: '无用量统计';
-					return E('div', { 'class': 'hub-merge-tile', title: (m.label || m.id) + ' · ' + mText }, [
-						ringSvg(mPct, !m.missing && mTotal > 0),
-						E('div', { 'class': 'hub-merge-tile-info' }, [
+				if (usageStyle === 'single') {
+					bodyNode = E('div', { 'class': 'hub-merge-inline' }, members.map(function(m) {
+						var mUsed = (+m.sub_upload || 0) + (+m.sub_download || 0), mTotal = m.sub_metered ? 0 : (+m.sub_total || 0);
+						var mPct = mTotal > 0 ? Math.max(0, Math.min(100, mUsed / mTotal * 100)) : 0;
+						var mText = m.missing ? '缺失'
+							: m.sub_metered ? ('按量 · 已用 ' + UI.bytes(mUsed))
+							: mTotal > 0 ? (UI.bytes(mUsed) + ' / ' + UI.bytes(mTotal) + ' (' + Math.round(mPct) + '%)')
+							: mUsed > 0 ? (UI.bytes(mUsed) + ' / ∞')
+							: '无统计';
+						return E('div', { 'class': 'hub-merge-inline-row', title: (m.label || m.id) + ' · ' + mText }, [
 							E('strong', {}, m.label || m.id),
+							(!m.missing && mTotal > 0) ? E('div', { 'class': 'progress' }, E('i', { style: 'width:' + mPct + '%' })) : '',
 							E('span', {}, mText)
-						])
-					]);
-				}));
+						]);
+					}));
+				} else {
+					bodyNode = E('div', { 'class': 'hub-merge-grid' }, members.map(function(m) {
+						var mUsed = (+m.sub_upload || 0) + (+m.sub_download || 0), mTotal = m.sub_metered ? 0 : (+m.sub_total || 0);
+						var mPct = mTotal > 0 ? Math.max(0, Math.min(100, mUsed / mTotal * 100)) : 0;
+						var mText = m.missing ? '成员已删除或缺失'
+							: m.sub_metered ? ('按量计费 · 已用 ' + UI.bytes(mUsed))
+							: mTotal > 0 ? UI.bytes(mUsed) + ' / ' + UI.bytes(mTotal)
+							: mUsed > 0 ? UI.bytes(mUsed) + ' / Unlimited'
+							: '无用量统计';
+						return E('div', { 'class': 'hub-merge-tile', title: (m.label || m.id) + ' · ' + mText }, [
+							ringSvg(mPct, !m.missing && mTotal > 0),
+							E('div', { 'class': 'hub-merge-tile-info' }, [
+								E('strong', {}, m.label || m.id),
+								E('span', {}, mText)
+							])
+						]);
+					}));
+				}
 				var parts = ['合并 ' + members.length + ' 个配置'];
 				if (+p.merge_proxies > 0) parts.push(p.merge_proxies + ' 个节点');
 				parts.push(updatedLabel);
 				sublineText = parts.join(' · ');
 			} else {
-				var used = (+p.sub_upload || 0) + (+p.sub_download || 0), total = +p.sub_total || 0;
+				var used = (+p.sub_upload || 0) + (+p.sub_download || 0), total = p.sub_metered ? 0 : (+p.sub_total || 0);
 				var percent = total > 0 ? Math.max(0, Math.min(100, used / total * 100)) : 0;
-				var hasTraffic = used > 0 || total > 0;
-				bodyNode = hasTraffic
-					? E('div', { 'class': 'hub-usage-row' }, [
+				var hasTraffic = used > 0 || total > 0 || p.sub_metered;
+				if (!hasTraffic) {
+					bodyNode = E('div', { 'class': 'hub-usage-empty' }, '无用量统计');
+				} else if (p.sub_metered) {
+					bodyNode = E('div', { 'class': 'hub-usage-inline' }, [
+						E('span', { 'class': 'hub-metered-badge' }, '按量计费'),
+						E('span', {}, '已用 ' + UI.bytes(used))
+					]);
+				} else if (usageStyle === 'single') {
+					bodyNode = E('div', { 'class': 'hub-usage-inline' }, [
+						total > 0 ? E('div', { 'class': 'progress' }, E('i', { style: 'width:' + percent + '%' })) : '',
+						E('span', {}, UI.bytes(used) + ' / ' + (total > 0 ? UI.bytes(total) : 'Unlimited')),
+						total > 0 ? E('strong', {}, percent.toFixed(1) + '%') : ''
+					]);
+				} else {
+					bodyNode = E('div', { 'class': 'hub-usage-row' }, [
 						E('div', { 'class': 'progress' }, E('i', { style: 'width:' + percent + '%' })),
 						E('div', { 'class': 'hub-usage-meta' }, [
 							E('span', {}, UI.bytes(used) + ' / ' + (total > 0 ? UI.bytes(total) : 'Unlimited')),
 							total > 0 ? E('strong', {}, percent.toFixed(1) + '%') : ''
 						])
-					])
-					: E('div', { 'class': 'hub-usage-empty' }, '无用量统计');
+					]);
+				}
 				var modeText = local ? '本地导入' : (p.auto_update ? '自动更新 · ' + formatInterval(p.update_interval) : '手动更新');
-				sublineText = modeText + ' · ' + updatedLabel;
+				var singleParts = [modeText];
+				if (+p.node_count > 0) singleParts.push(p.node_count + ' 个节点');
+				singleParts.push(updatedLabel);
+				sublineText = singleParts.join(' · ');
 			}
 
 			var overrideLabel = p.use_script ? ('脚本: ' + (p.script || '未选择')) : ((merged || p.use_managed) ? '托管分流' : '覆写: 未启用');
@@ -362,9 +408,15 @@ return baseclass.extend({
 				if (!root.isConnected) window.requestAnimationFrame(function() { if (root.isConnected && section === 'scripts') manager.activate(); });
 			} else if (section === 'nodes') {
 				panel.replaceChildren(nodeManager.element);
+				var batchBtn = UI.button(nodeManager.isSelectMode() ? '完成管理' : '批量管理', function() {
+					nodeManager.toggleSelectMode();
+					draw();
+				}, '', nodeManager.isSelectMode() ? 'check' : 'layers');
+				batchBtn.disabled = !nodes.length;
 				var applyNodesBtn = UI.button('应用更改', function() { return nodeManager.apply(); }, '', 'check');
 				applyNodesBtn.disabled = !nodes.length;
 				actions.replaceChildren(
+					batchBtn,
 					applyNodesBtn,
 					UI.button('一键生成 WARP', function() { return nodeManager.registerWarp(); }, '', 'shield'),
 					UI.button('导入节点', function() { nodeManager.add(); }, 'primary', 'plus')
@@ -377,10 +429,15 @@ return baseclass.extend({
 			} else {
 				var byId = Object.create(null);
 				profiles.forEach(function(item) { byId[item.id] = item; });
+				var styleToggle = UI.button(usageStyle === 'single' ? '卡片用量' : '单行用量', function() {
+					usageStyle = usageStyle === 'single' ? 'card' : 'single';
+					setUsageStyle(usageStyle);
+					draw();
+				}, '', usageStyle === 'single' ? 'grid' : 'list');
 				var updateAll = UI.button('更新全部', function() { return update('', true); }, '', 'refresh'); updateAll.disabled = busy || !profiles.length;
 				var merge = UI.button('合并订阅', function() { return mergeProfiles(); }, '', 'layers');
 				merge.disabled = busy || profiles.filter(function(p) { return p.file && !(p.merge_members || []).some(Boolean); }).length < 2;
-				actions.replaceChildren(updateAll, merge, UI.button('添加订阅', add, 'primary', 'plus'));
+				actions.replaceChildren(styleToggle, updateAll, merge, UI.button('添加订阅', add, 'primary', 'plus'));
 				if (profiles.length) {
 					panel.replaceChildren(E('div', { 'class': 'hub-grid' }, profiles.map(function(p) { return card(p, byId); })));
 				} else {
@@ -393,8 +450,8 @@ return baseclass.extend({
 						'尚未添加任何订阅配置',
 						'导入 Clash / Mihomo 订阅链接或本地 YAML，Bettbox 将自动解析节点与分流规则。',
 						[
-							UI.button('从链接导入订阅', add, 'primary', 'plus'),
-							UI.button('导入本地文件', importFile, '', 'file'),
+							UI.button('从链接导入订阅', function() { add('url'); }, 'primary', 'plus'),
+							UI.button('粘贴 / 导入配置', function() { add('content'); }, '', 'file'),
 							UI.button('切换至节点库', function() {
 								section = 'nodes';
 								var url = new URL(window.location.href);

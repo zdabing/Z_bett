@@ -15,7 +15,7 @@ response is unchanged unless history=true is requested.
  	"time"
  
  	"github.com/metacubex/mihomo/common/atomic"
-@@ -34,6 +35,10 @@ func init() {
+@@ -34,6 +35,10 @@
  }
  
  type Manager struct {
@@ -26,7 +26,7 @@ response is unchanged unless history=true is requested.
  	connections        xsync.Map[string, Tracker]
  	uploadTemp         atomic.Int64
  	downloadTemp       atomic.Int64
-@@ -52,11 +57,18 @@ type Manager struct {
+@@ -51,11 +56,18 @@
  }
  
  func (m *Manager) Join(c Tracker) {

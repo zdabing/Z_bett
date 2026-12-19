@@ -260,43 +260,83 @@ function renderContent(data) {
 		});
 	}
 	function restoreDialog() {
-		var file = E('input', { 'class': 'field', type: 'file', accept: '.tar,application/x-tar' }), result = E('p', { 'class': 'small muted' }, '');
-		UI.modal('恢复备份', [
-			E('p', {}, '恢复将替换 Bettbox 配置和归档中的订阅、脚本、规则，并按配置启停服务。建议先导出当前备份。'),
-			UI.field('本地备份文件', file, 'tar 格式，最大 64MB。'),
-			result
-		], [
-			UI.button('上传并恢复', function() {
-				var f = file.files && file.files[0], remote;
-				if (!f) throw new Error('请选择备份文件');
-				if (f.size > 64 * 1024 * 1024) throw new Error('备份不能超过 64MB');
-				result.textContent = '正在上传…';
-				return backupFile('prepare', '').then(UI.checked).then(function(res) {
-					remote = res.file;
-					var form = new FormData();
-					form.append('sessionid', L.env.sessionid);
-					form.append('filename', remote);
-					form.append('filedata', f);
-					return fetch(L.env.cgi_base + '/cgi-upload', { method: 'POST', credentials: 'same-origin', body: form });
-				}).then(function(res) {
-					if (!res.ok) throw new Error('上传失败：HTTP ' + res.status);
-					return res.json();
-				}).then(function(reply) {
-					if (reply.failure) throw new Error(reply.message || reply.failure);
-					result.textContent = '归档已上传，正在校验并应用…';
-					return backup('restore', remote);
-				}).then(UI.checked).then(function() {
+		var file = E('input', { 'class': 'field', type: 'file', accept: '.tar,application/x-tar' }), result = E('div', { 'class': 'small muted' }, '');
+		function parseReport(res) {
+			if (res && res.report && typeof res.report === 'object') return res.report;
+			var text = String((res && res.text) || '').trim();
+			if (!text) return null;
+			var lines = text.split('\n');
+			for (var i = lines.length - 1; i >= 0; i--) {
+				var line = lines[i].trim();
+				if (line.charAt(0) === '{') {
+					try { return JSON.parse(line); } catch (e) {}
+				}
+			}
+			return null;
+		}
+		var cancelBtn = UI.button('取消', ui.hideModal);
+		var uploadBtn = UI.button('上传并恢复', function() {
+			var f = file.files && file.files[0], remote;
+			if (!f) throw new Error('请选择备份文件');
+			if (f.size > 64 * 1024 * 1024) throw new Error('备份不能超过 64MB');
+			result.textContent = '正在上传…';
+			return backupFile('prepare', '').then(UI.checked).then(function(res) {
+				remote = res.file;
+				var form = new FormData();
+				form.append('sessionid', L.env.sessionid);
+				form.append('filename', remote);
+				form.append('filedata', f);
+				return fetch(L.env.cgi_base + '/cgi-upload', { method: 'POST', credentials: 'same-origin', body: form });
+			}).then(function(res) {
+				if (!res.ok) throw new Error('上传失败：HTTP ' + res.status);
+				return res.json();
+			}).then(function(reply) {
+				if (reply.failure) throw new Error(reply.message || reply.failure);
+				result.textContent = '归档已上传，正在校验并应用…';
+				return backup('restore', remote);
+			}).then(UI.checked).then(function(res) {
+				var report = parseReport(res);
+				var skipped = (report && Array.isArray(report.skipped)) ? report.skipped : [];
+				var warnings = (report && Array.isArray(report.warnings)) ? report.warnings : [];
+				var applyFailed = report && report.applied === false;
+				if (!skipped.length && !warnings.length && !applyFailed) {
 					ui.hideModal();
 					window.location.reload();
-				}).catch(function(err) {
-					result.textContent = '恢复失败：' + err.message + '。若失败发生在应用阶段，配置可能已经写入，请检查服务状态。';
-					throw err;
-				}).finally(function() {
-					if (remote) return backupFile('remove', remote);
-				});
-			}, 'danger', 'refresh'),
-			UI.button('取消', ui.hideModal)
-		]);
+					return;
+				}
+				var items = [E('p', { style: 'margin:0 0 8px;font-weight:600' }, applyFailed ? '备份已写入，但服务应用遇到问题：' : '恢复已完成，以下条目已跳过或需要留意：')];
+				if (skipped.length) {
+					items.push(E('div', { style: 'margin-bottom:8px' }, [
+						E('strong', {}, '已跳过的文件（' + skipped.length + '）：'),
+						E('ul', { style: 'margin:4px 0 0 18px;padding:0' }, skipped.map(function(s) {
+							return E('li', {}, (s.file || '未知文件') + '：' + (s.reason || '已跳过'));
+						}))
+					]));
+				}
+				if (warnings.length) {
+					items.push(E('div', { style: 'margin-bottom:8px' }, [
+						E('strong', {}, '警告：'),
+						E('ul', { style: 'margin:4px 0 0 18px;padding:0' }, warnings.map(function(w) { return E('li', {}, w); }))
+					]));
+				}
+				if (applyFailed && report.apply_error) {
+					items.push(E('pre', { 'class': 'mono', style: 'margin:6px 0 0;padding:8px 10px;border:1px solid var(--bb-line);border-radius:8px;max-height:160px;overflow:auto;white-space:pre-wrap;font-size:11.5px' }, report.apply_error));
+				}
+				result.replaceChildren.apply(result, items);
+				var actionBar = uploadBtn.closest ? uploadBtn.closest('.bb-dialog-actions') : uploadBtn.parentNode;
+				if (actionBar) actionBar.replaceChildren(UI.button('刷新页面', function() { ui.hideModal(); window.location.reload(); }, 'primary', 'refresh'));
+			}).catch(function(err) {
+				result.replaceChildren(E('pre', { 'class': 'mono', style: 'margin:0;padding:8px 10px;border:1px solid var(--bb-line);border-radius:8px;max-height:180px;overflow:auto;white-space:pre-wrap;color:var(--bb-danger);font-size:12px' }, '恢复失败：' + (err.message || err)));
+				throw err;
+			}).finally(function() {
+				if (remote) return backupFile('remove', remote);
+			});
+		}, 'danger', 'refresh');
+		UI.modal('恢复备份', [
+			E('p', {}, '恢复将替换 Bettbox 配置和归档中的有效订阅、脚本、规则（损坏的订阅将自动跳过并展示详情），并按配置启停服务。建议先导出当前备份。'),
+			UI.field('本地备份文件', file, 'tar 格式，最大 64MB。'),
+			result
+		], [uploadBtn, cancelBtn]);
 	}
 	function panelInstall() {
 		message.textContent = '正在安装 / 更新面板…';
