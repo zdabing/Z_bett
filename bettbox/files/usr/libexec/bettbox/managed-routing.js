@@ -45,8 +45,8 @@ const proxyTestUrl = 'http://www.google.com/blank.html';
 // 直连策略组的默认延迟测试地址
 const directTestUrl = 'http://wifi.vivo.com.cn/blank.html';
 
-// 用于解析国内与直连域名以及节点自身的域名，默认加密
-const chinaDNS = ['https://223.5.5.5/dns-query#DIRECT', 'https://doh.pub/dns-query#DIRECT'];
+// 用于解析国内与直连域名以及节点自身的域名：腾讯低延迟 UDP + 阿里 DoH 跨厂商互备，避开 doh.pub 限流
+const chinaDNS = ['119.29.29.29#DIRECT', 'https://223.5.5.5/dns-query#DIRECT'];
 // 指定策略组查询，未命中分流规则的域名经默认代理兜底
 const policyDNS = (group) => [`tcp://1.1.1.1#${group}`, `8.8.8.8#${group}`];
 const groupDNS = (servers, group) => servers.map((server) => server.replace(/#.*$/, `#${encodeURIComponent(group)}`));
