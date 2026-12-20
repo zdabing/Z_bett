@@ -601,7 +601,6 @@ func openDelayDB(create bool) *bbolt.DB {
 		return nil
 	}
 	s.db = db
-	schedulePermissionSync()
 	return db
 }
 

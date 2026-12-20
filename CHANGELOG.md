@@ -4,7 +4,7 @@
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.35-r1` 和 `luci-app-bettbox 1.20.5-r1`。
 
-- **同步上游 `appshubcc/Bettbox v1.20.5`（Mihomo `v1.19.35`）核心与智能接管能力**：升级核心构建源码与补丁基线至 `v1.20.5` / `v1.19.35`，移植节点延迟历史持久化（`delay_store.go`）与智能接管选路（`smart_pick.go`），暴露 `/bettbox/delay-history`、`/bettbox/delay-ranking`、`/bettbox/smart-status` 与 `/bettbox/smart-toggle` 接口；在 `render.uc`、UCI 默认配置与 LuCI 设置/代理页中新增「延迟历史」「智能接管」开关、敏感度（懒惰/均衡/积极）及节点延迟排名展示，并修复大请求体 `api_raw` 传参与订阅流量科学计数法解析。
+- **同步上游 `appshubcc/Bettbox v1.20.5`（Mihomo `v1.19.35`）核心与智能接管能力**：升级核心构建源码与补丁基线至 `v1.20.5` / `v1.19.35`，移植节点延迟历史持久化（`delay_store.go`）与智能接管选路（`smart_pick.go`），暴露 `/bettbox/delay-history`、`/bettbox/delay-ranking` 与 `/bettbox/delay-usage` 接口；在 `render.uc`、UCI 默认配置与 LuCI 设置/代理页中新增「延迟历史」「智能接管」开关、敏感度（懒惰/均衡/积极）及节点延迟排名展示，并修复大请求体 `api_raw` 传参与订阅流量科学计数法解析。
 - **单设备优先节点/策略组分流与可搜索分组下拉**：支持为指定设备配置优先直连或指定节点/策略组路由，LuCI 设备选择器升级为可搜索分组下拉框。
 - **优化国内托管 DNS 上游组合**：将 `managed-routing.js` 的 `chinaDNS` 调整为腾讯低延迟 UDP（`119.29.29.29#DIRECT`）+ 阿里 DoH（`https://223.5.5.5/dns-query#DIRECT`）跨厂商互备，规避 `doh.pub` 公共 DoH 高频限流超时并保持本地 GeoDNS 精度。
 
