@@ -764,6 +764,24 @@ for (let line in split(readfile(resolv_path) ?? '', '\n')) {
 adapt_router_dns(final, forwards_dnsmasq, system_servers, local_domain, mode != 'off');
 let dns_warnings = check_dns(final, forwards_dnsmasq);
 for (let message in dns_warnings) warn('DNS 配置检查: ' + message + '\n');
+if (!ipv6_enabled && type(final.hosts) == 'object') {
+	let is_ipv6_val = (v) => type(v) == 'string' && index(v, ':') >= 0 && match(trim(v), /^\[?[0-9A-Fa-f:.]+\]?$/) != null;
+	let hosts = {};
+	for (let k in keys(final.hosts)) {
+		let val = final.hosts[k];
+		if (type(val) == 'array') {
+			let kept = filter(val, item => !is_ipv6_val(item));
+			if (length(kept) > 0)
+				hosts[k] = kept;
+		} else if (!is_ipv6_val(val)) {
+			hosts[k] = val;
+		}
+	}
+	if (length(keys(hosts)) > 0)
+		final.hosts = hosts;
+	else
+		delete final.hosts;
+}
 writefile(argv[1], dump_yaml(final));
 writefile(argv[1] + '.sig', sprintf('%J\n', [
 	final.dns?.['enhanced-mode'] ?? '',
