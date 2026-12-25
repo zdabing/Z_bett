@@ -3,7 +3,6 @@
 // Read-only support diagnostics collector with automatic secret/PII redaction.
 
 import { access, popen, readfile, stat } from 'fs';
-import { cursor } from 'uci';
 
 const SENSITIVE_UCI_RE = /\.(secret|password|passwd|token|url|username|age_identity|server_host|sni|real_ip_domains|device_macs|device_ips|device_fallbacks|override_rules|shared_managed_rules|custom_options|managed_routing|managed_options|rule_presets|cert_path|key_path)=/i;
 
@@ -92,7 +91,7 @@ export function redact_domains(text, domains) {
 function collect_personal_domains() {
 	let out = [];
 	try {
-		let ctx = cursor();
+		let ctx = require('uci').cursor();
 		for (let item in [['home', 'server_host'], ['home', 'sni']]) {
 			let v = ctx.get('bettbox', item[0], item[1]);
 			if (type(v) == 'string' && length(trim(v))) push(out, trim(v));

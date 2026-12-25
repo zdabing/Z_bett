@@ -5,7 +5,6 @@
 // and falls back to dial-failure log lines when the outbound dial fails.
 
 import { access, lsdir, popen, readfile, readlink, rmdir, stat, unlink, writefile } from 'fs';
-import { cursor } from 'uci';
 
 const TIMEOUT_MS = 5000;
 const DIAL_MATCH_RE = regexp('[]] dial (.+) \\(match ([^/)]+)/([^)]*)\\) .* error: (.*)$');
@@ -196,7 +195,7 @@ export function run_probe(target_str, port_str) {
 	let t = parse_target(target_str, port_str);
 	if (!t) return { ok: false, error: '目标格式无效，请输入域名、IP 或 host:port' };
 
-	let ctx = cursor();
+	let ctx = require('uci').cursor();
 	let mp = int(ctx.get('bettbox', 'config', 'mixed_port') ?? 0);
 	if (!(mp > 0 && mp <= 65535))
 		return { ok: false, error: 'Mixed 端口未开启，无法发起真实连接探测' };

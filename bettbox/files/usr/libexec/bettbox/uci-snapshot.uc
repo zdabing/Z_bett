@@ -5,7 +5,6 @@
 // intentionally untouched so rollback never discards user data.
 
 import { chmod, readfile, rename, unlink, writefile } from 'fs';
-import { cursor } from 'uci';
 
 const RUNTIME_SECTIONS = ['config', 'tun', 'dns', 'quic', 'sniffer', 'experimental'];
 const RUNTIME_TYPES = {
@@ -103,7 +102,7 @@ export function restore_snapshot(ctx, snap) {
 };
 
 export function save_snapshot_file(path) {
-	let snap = capture_snapshot(cursor());
+	let snap = capture_snapshot(require('uci').cursor());
 	let tmp = path + '.tmp';
 	if (writefile(tmp, sprintf('%J\n', snap)) == null) {
 		unlink(tmp);
@@ -122,7 +121,7 @@ export function check_runtime_delta_file(path) {
 	if (raw == null) return null;
 	let old_snap = null;
 	try { old_snap = json(raw); } catch (e) { return null; }
-	let cur_snap = capture_snapshot(cursor());
+	let cur_snap = capture_snapshot(require('uci').cursor());
 	return runtime_patch_delta(old_snap, cur_snap);
 };
 
@@ -131,5 +130,5 @@ export function restore_snapshot_file(path) {
 	if (raw == null) return false;
 	let snap = null;
 	try { snap = json(raw); } catch (e) { return false; }
-	return restore_snapshot(cursor(), snap);
+	return restore_snapshot(require('uci').cursor(), snap);
 };
