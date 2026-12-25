@@ -1,5 +1,13 @@
 # 更新日志
 
+## v2026.12.25 · 2026-12-25
+
+面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.36-r1` 和 `luci-app-bettbox 1.20.6-r1`。
+
+- **同步上游 `appshubcc/Bettbox v1.20.6`（Mihomo `v1.19.36`）核心与扩展能力**：升级核心源码基线与 `bettbox-forge 1.20.6`（内置 NaiveProxy 支持与新版 `mipstack`/`sing-tun` TUN 依赖），TUN 模式默认启用 `congestion-controller: bbr3`（外部核心不强制覆盖）；同步新版延迟历史评分（空闲时段衰减、置信度缩放、首包握手延迟惩罚 `RecordFirstDelay`）与智能接管选路容差；历史流量保留扩展至最高 `365` 天（设置项新增 `90 / 180 / 365` 天，默认仍为 `7` 天）；节点库支持 `wireguard` / `naive+https` / `naive+quic` / `masque` / `hysteria2+realm+http` / `socks5h` 分享链接导入导出与细化中文错误提示。
+- **工具箱新增「真实连接探测」与一键「脱敏诊断报告」**：工具箱路由追踪支持在「模拟追踪」与「真实探测」之间切换（经本机 Mixed 端口发起一次短 CONNECT 后立即断开，通过活动连接表与拨号日志 100% 求值实际规则与出口链，兼容原版核心）；日志页新增一键「诊断信息」弹窗（自动打码订阅 URL、分享链接、密钥、UUID、MAC 后三段、个人 DDNS 域名及公网 IP，支持复制与下载 `.txt`），并同步增强非 HTTPS 局域网下的 `UI.copy()` 复制体验。
+- **运行时免重启热应用与启动失败自动回滚 UCI**：仅修改 `mode` / `log_level` 且渲染结果无其它差异时通过 `PATCH /configs` 热生效；服务重启失败时自动回滚 6 个核心网络 UCI 节（不影响订阅、备份与内网回家配置）并恢复上一份可用运行配置；同步新增本地 LuCI 热重载预览服务（`scripts/preview/`）与 `ucode` 后端单元测试集（`tests/ucode/`）。
+
 ## v2026.12.20 · 2026-12-20
 
 面向 OpenWrt 25.12 / ImmortalWrt 25.12（`x86_64`、`aarch64_generic`、`aarch64_cortex-a53`）。请配套安装 `bettbox 1.19.35-r1` 和 `luci-app-bettbox 1.20.5-r1`。

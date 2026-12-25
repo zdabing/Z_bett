@@ -14,7 +14,7 @@ var SCHEMA = [
 		{ opt: 'log_level', kind: 'list', label: _('日志级别'), list: [ ['silent'], ['error'], ['warning'], ['info'], ['debug'] ] },
 		{ opt: 'watchdog_interval', kind: 'value', label: _('看门狗间隔 (秒)') },
 		{ opt: 'health_interval', kind: 'value', label: _('网络检测间隔 (秒)'), ph: '300；0 关闭定期检测' },
-		{ opt: 'traffic_retention', kind: 'list', label: _('流量记录保留'), list: [ ['7', _('7 天')], ['14', _('14 天')], ['30', _('30 天')] ], ph: '7' },
+		{ opt: 'traffic_retention', kind: 'list', label: _('流量记录保留'), list: [ ['7', _('7 天')], ['14', _('14 天')], ['30', _('30 天')], ['90', _('90 天')], ['180', _('180 天')], ['365', _('365 天')] ], ph: '7' },
 		{ opt: 'ipv6', kind: 'flag', label: _('IPv6') },
 		{ opt: 'watchdog', kind: 'flag', label: _('看门狗'), sub: _('健康检查失败自动重启内核') },
 		{ opt: 'traffic_history', kind: 'flag', label: _('记录历史流量') },

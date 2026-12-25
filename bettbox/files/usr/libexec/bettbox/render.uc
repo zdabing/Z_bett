@@ -225,7 +225,7 @@ let patch = {
 	'keep-alive-interval': num(uci('config', 'keep_alive_interval'), 30),
 	// Track local processes when statistics is enabled. Forwarded devices have no local process.
 	'find-process-mode': uci('config', 'traffic_history') == '1' ? 'strict' : 'off',
-	'global-ua': uci('config', 'global_ua') ?? 'clash.meta/v1.19.35',
+	'global-ua': uci('config', 'global_ua') ?? 'clash.meta/v1.19.36',
 	'allow-lan': allow_lan,
 	'bind-address': bind_address,
 	'external-controller': allow_lan ? replace(controller, /^127\.0\.0\.1/, '0.0.0.0') : controller,
@@ -315,10 +315,15 @@ if (type(base?.dns) == 'object' && base.dns.enable !== false) {
 // parameters are core networking features, not desktop application settings.
 if (mode == 'tun') {
 	let dns_hijack = trim(uci('tun', 'dns_hijack') ?? 'any:53');
+	let raw_tun_cc = base?.tun?.['congestion-controller'];
+	let tun_cc = type(raw_tun_cc) == 'string' ? trim(raw_tun_cc) : '';
+	if (!external_core && !length(tun_cc))
+		tun_cc = 'bbr3';
 	patch.tun = {
 		enable: true,
 		stack: uci('tun', 'stack') ?? 'mips',
 		device: uci('tun', 'device') ?? 'bettbox',
+		'congestion-controller': length(tun_cc) > 0 ? tun_cc : null,
 		// Device access uses source-filtered policy routing, including with
 		// official cores; do not also install the core's all-device takeover.
 		'auto-route': !devices.enabled && (uci('tun', 'auto_route') != '0'),

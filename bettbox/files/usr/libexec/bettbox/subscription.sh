@@ -5,7 +5,7 @@
 . /usr/libexec/bettbox/common.sh
 umask 077
 
-DEFAULT_UA="ClashMetaForAndroid/2.12.33 Bettbox/v1.20.5"
+DEFAULT_UA="ClashMetaForAndroid/2.12.33 Bettbox/v1.20.6"
 NOW=$(date +%s)
 
 count_profile_nodes() {

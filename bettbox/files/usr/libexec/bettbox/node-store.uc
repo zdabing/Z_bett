@@ -247,13 +247,37 @@ function action_list() {
 	return { ok: true, nodes: store.nodes };
 }
 
+function format_import_error(parsed, fallback) {
+	let reason = type(parsed?.reason) == 'string' ? parsed.reason : '';
+	let detail = type(parsed?.detail) == 'string' ? parsed.detail : '';
+	switch (reason) {
+	case 'full_config':
+		return '检测到完整客户端配置，请在「订阅」页导入；节点库仅支持单个节点链接或 proxies YAML';
+	case 'subscription_url':
+		return '检测到订阅链接，请在「订阅」页添加；节点库仅支持单个节点分享链接或 YAML';
+	case 'inner_format':
+		return '不支持客户端内部链接格式（v2rayN/NekoBox/Shadowrocket），请导出标准分享链接或 YAML';
+	case 'unsupported_scheme':
+		return detail ? ('不支持的分享协议：' + detail + '://') : '不支持的分享链接协议';
+	case 'unsupported_transport':
+		return detail ? ('当前内核不支持该传输方式：' + detail) : '当前内核不支持该节点传输方式';
+	}
+	return parsed?.error || fallback || '未识别到有效节点';
+}
+
 function action_import(input_path) {
 	if (!input_path || !access(input_path))
 		return { ok: false, error: '导入文件不存在' };
 	let parsed = parse_nodes_file(input_path);
 	let list = type(parsed.proxies) == 'array' ? parsed.proxies : [];
-	if (length(list) == 0)
-		return { ok: false, error: parsed.error || '未识别到有效节点', invalid: int(parsed.invalid) ?? 0 };
+	if (length(list) == 0) {
+		let res = { ok: false, error: format_import_error(parsed, '未识别到有效节点'), invalid: int(parsed.invalid) ?? 0 };
+		if (type(parsed.reason) == 'string' && length(parsed.reason))
+			res.reason = parsed.reason;
+		if (type(parsed.detail) == 'string' && length(parsed.detail))
+			res.detail = parsed.detail;
+		return res;
+	}
 	return with_lock(function() {
 		let store = read_store();
 		let seq = 1, added = [];
@@ -309,7 +333,7 @@ function action_save(json_path) {
 		unlink(tf);
 		rmdir(dir);
 		if (!parsed || length(parsed.proxies ?? []) != 1)
-			return { ok: false, error: parsed?.error || '节点配置必须包含且仅包含一个有效节点' };
+			return { ok: false, error: format_import_error(parsed, '节点配置必须包含且仅包含一个有效节点') };
 		custom_proxy = parsed.proxies[0];
 	} else if (type(input.proxy) == 'object') {
 		let dir = trim(cmd_exec('umask 077; mktemp -d /tmp/bettbox-node-val.XXXXXX').text);
@@ -322,7 +346,7 @@ function action_save(json_path) {
 		unlink(tf);
 		rmdir(dir);
 		if (!parsed || length(parsed.proxies ?? []) != 1)
-			return { ok: false, error: parsed?.error || '节点参数校验失败' };
+			return { ok: false, error: format_import_error(parsed, '节点参数校验失败') };
 		custom_proxy = parsed.proxies[0];
 	}
 
