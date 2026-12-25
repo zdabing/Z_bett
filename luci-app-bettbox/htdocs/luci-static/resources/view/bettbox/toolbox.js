@@ -202,6 +202,7 @@ return view.extend({
 				finished: cachedHealth ? fmtTime(cachedHealth.checked_at) : ''
 			},
 			trace: {
+				mode: 'simulate',
 				target: 'www.youtube.com',
 				network: 'tcp',
 				port: '443',
@@ -211,6 +212,7 @@ return view.extend({
 				history: [],
 				running: false,
 				report: null,
+				probeReport: null,
 				error: '',
 				finished: ''
 			},
@@ -436,18 +438,42 @@ return view.extend({
 			st.error = '';
 			st.showAllSteps = false;
 			draw();
-			return UI.job('toolbox', ['trace', targetVal, st.network, portVal]).then(function(res) {
+			var jobArgs = st.mode === 'probe'
+				? ['probe', targetVal, portVal]
+				: ['trace', targetVal, st.network, portVal];
+			return UI.job('toolbox', jobArgs).then(function(res) {
 				var report = parseJSON(res && res.text);
-				if (!report) throw new Error((res && res.text) || '路由追踪返回格式无效');
-				if (report.error) throw new Error(report.error === 'invalid' ? '无效的追踪目标' : report.error);
-				st.report = report;
+				if (!report) throw new Error((res && res.text) || (st.mode === 'probe' ? '真实探测返回格式无效' : '路由追踪返回格式无效'));
+				if (st.mode === 'probe') {
+					if (report.ok !== true) throw new Error(report.error || '真实连接探测失败');
+					st.probeReport = report;
+				} else {
+					if (report.error) throw new Error(report.error === 'invalid' ? '无效的追踪目标' : report.error);
+					st.report = report;
+				}
 			}).catch(function(err) {
-				st.error = err.message || '路由追踪失败';
+				st.error = err.message || (st.mode === 'probe' ? '真实探测失败' : '路由追踪失败');
 			}).finally(function() {
 				st.running = false;
 				st.finished = new Date().toLocaleTimeString();
 				draw();
 			});
+		}
+
+		function probeSummaryText(report) {
+			var chain = (report.chains || []).slice().reverse().join(' -> ') || '—';
+			var rule = report.rule
+				? (report.payload ? (report.rule + '(' + report.payload + ')') : report.rule)
+				: '未命中规则（全局或直连模式）';
+			var lines = [
+				'方式: 真实连接探测 (Mixed CONNECT · ' + (report.via === 'log' ? '拨号日志' : '活动连接') + ')',
+				'目标: ' + report.host + ':' + report.port + ' | 耗时: ' + fmtDurationMs(report.elapsed_ms),
+				'命中规则: ' + rule,
+				'出口链路: ' + chain,
+				'解析地址: ' + (report.ip || '—')
+			];
+			if (report.dial_error) lines.push('拨号错误: ' + report.dial_error);
+			return lines.join('\n');
 		}
 
 		function traceSummaryText(report) {
@@ -477,6 +503,13 @@ return view.extend({
 			targetInput.addEventListener('input', function() { st.target = targetInput.value; });
 			targetInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); runTrace(); } });
 
+			var modeSeg = makeSegmented([['simulate', '模拟追踪'], ['probe', '真实探测']], st.mode, function(val) {
+				if (st.mode === val) return;
+				st.mode = val;
+				st.error = '';
+				draw();
+			}, '追踪方式');
+
 			var netSeg = makeSegmented([['tcp', 'TCP'], ['udp', 'UDP']], st.network, function(val) {
 				st.network = val;
 				draw();
@@ -499,19 +532,27 @@ return view.extend({
 				return b;
 			})));
 
-			var runBtn = UI.button(st.running ? '追踪中…' : '开始追踪', runTrace, 'primary', 'route');
+			var runLabel = st.mode === 'probe'
+				? (st.running ? '探测中…' : '真实探测')
+				: (st.running ? '追踪中…' : '开始追踪');
+			var runBtn = UI.button(runLabel, runTrace, 'primary', st.mode === 'probe' ? 'bolt' : 'route');
 			runBtn.disabled = st.running;
 
 			var quickTargets = ['www.youtube.com', 'chatgpt.com', 'github.com', 'www.baidu.com', '1.1.1.1'];
 			var allQuick = st.history.concat(quickTargets.filter(function(q) { return st.history.indexOf(q) < 0; })).slice(0, 7);
 
+			var barItems = [E('div', { 'class': 'bb-tb-bar-grow' }, [targetInput])];
+			if (st.mode === 'simulate') barItems.push(netSeg);
+			barItems.push(portWrap, runBtn);
+
 			var nodes = [
-				E('div', { 'class': 'bb-tb-bar bb-tb-bar-trace' }, [
-					E('div', { 'class': 'bb-tb-bar-grow' }, [targetInput]),
-					netSeg,
-					portWrap,
-					runBtn
+				E('div', { 'class': 'bb-tb-options' }, [
+					modeSeg,
+					E('span', { 'class': 'small muted' }, st.mode === 'probe'
+						? '经本机 Mixed 端口发起一次真实 CONNECT 后立即断开，100% 求值 GEO / MRS / 规则集，兼容原版核心'
+						: '由随包核心离线逐条模拟匹配（不发外网连接，可查看完整规则步骤）')
 				]),
+				E('div', { 'class': 'bb-tb-bar bb-tb-bar-trace' }, barItems),
 				E('div', { 'class': 'bb-tb-presets' }, [E('span', { 'class': 'bb-tb-preset-label' }, '快捷目标：')].concat(allQuick.map(function(item) {
 					var chip = E('button', {
 						type: 'button',
@@ -524,9 +565,90 @@ return view.extend({
 			];
 
 			if (st.error) {
-				nodes.push(E('div', { 'class': 'bb-tb-banner danger', role: 'alert' }, [
-					E('div', { 'class': 'bb-tb-banner-main' }, [UI.tag('失败', 'danger'), E('strong', {}, st.error)])
+				var errChildren = [E('div', { 'class': 'bb-tb-banner-main' }, [UI.tag('失败', 'danger'), E('strong', {}, st.error)])];
+				if (st.mode === 'simulate') {
+					errChildren.push(UI.button('改用真实探测', function() {
+						st.mode = 'probe';
+						st.error = '';
+						runTrace();
+					}, 'bb-tb-mini', 'bolt'));
+				}
+				nodes.push(E('div', { 'class': 'bb-tb-banner danger', role: 'alert' }, errChildren));
+			}
+
+			if (st.mode === 'probe') {
+				if (st.running && !st.probeReport) {
+					nodes.push(E('div', { 'class': 'bb-tb-placeholder', role: 'status' }, '正在通过本机 Mixed 端口发起真实 CONNECT 探测并查询连接表…'));
+					return nodes;
+				}
+				var pr = st.probeReport;
+				if (!pr) {
+					nodes.push(E('div', { 'class': 'bb-tb-placeholder' }, '输入任意域名或 IP，经 Mixed 端口发起一次真实 CONNECT 捕获实际命中的规则与节点链（命中后立即断开）。'));
+					return nodes;
+				}
+				var pChains = (pr.chains || []).slice().reverse();
+				var pChainNodes = [];
+				pChains.forEach(function(name, idx) {
+					if (idx > 0) pChainNodes.push(E('span', { 'class': 'bb-trace-arrow', 'aria-hidden': 'true' }, UI.icon('arrow')));
+					var isEnd = idx === pChains.length - 1;
+					pChainNodes.push(E('span', { 'class': 'bb-trace-hop' + (isEnd ? ' final' : '') }, [E('strong', {}, name)]));
+				});
+				if (!pChainNodes.length) pChainNodes.push(E('span', { 'class': 'muted' }, '无出口链路'));
+
+				nodes.push(E('section', { 'class': 'bb-trace-hero' }, [
+					E('div', { 'class': 'bb-trace-hero-head' }, [
+						E('div', { 'class': 'bb-tb-badges' }, [
+							UI.tag('真实连接探测'),
+							UI.tag('TCP:' + pr.port, 'neutral'),
+							UI.tag(pr.via === 'log' ? '来自拨号日志' : '来自活动连接', pr.via === 'log' ? 'danger' : 'neutral'),
+							E('span', { 'class': 'small muted mono' }, '耗时 ' + fmtDurationMs(pr.elapsed_ms))
+						]),
+						UI.button('复制摘要', function() { return UI.copy(probeSummaryText(pr)); }, 'bb-tb-mini', 'copy')
+					]),
+					E('div', { 'class': 'bb-trace-chain', 'aria-label': '真实出口链路' }, pChainNodes)
 				]));
+
+				var pRuleBody = E('div', { 'class': 'bb-trace-kv' }, [
+					E('div', {}, [E('span', { 'class': 'muted' }, '规则类型'), E('strong', { 'class': 'mono' }, pr.rule || '未命中规则')]),
+					E('div', {}, [E('span', { 'class': 'muted' }, '最终出口'), E('strong', {}, pChains[pChains.length - 1] || '—')]),
+					E('div', { 'class': 'wide' }, [E('span', { 'class': 'muted' }, '规则内容'), E('strong', { 'class': 'mono' }, pr.payload || '（无）')])
+				]);
+				if (pr.dial_error) {
+					pRuleBody.appendChild(E('div', { 'class': 'wide' }, [
+						E('div', { 'class': 'bb-tb-inline-err' }, '节点拨号失败（已回退日志识别规则）：' + pr.dial_error)
+					]));
+				}
+
+				var pIpNodes = pr.ip
+					? E('div', { 'class': 'bb-dns-pills' }, [E('span', { 'class': 'bb-tb-ip-pill' }, [E('code', {}, pr.ip), isFakeIP(pr.ip) ? UI.tag('Fake-IP') : ''])])
+					: E('p', { 'class': 'small muted', style: 'margin:0' }, '未返回目标 IP（远程代理解析或节点拨号失败）');
+
+				var pDnsActions = pr.host ? [
+					UI.button('查 DNS', function() {
+						jumpToTool('dns', { domain: pr.host, mode: 'follow', type: 'A' }, true);
+					}, 'bb-tb-mini', 'globe')
+				] : [];
+
+				nodes.push(E('div', { 'class': 'bb-trace-cards' }, [
+					E('section', { 'class': 'bb-trace-card' }, [
+						E('div', { 'class': 'bb-trace-card-head' }, [
+							E('h3', {}, '实际命中规则'),
+							E('span', { 'class': 'small muted' }, pr.via === 'log' ? '日志回退' : '已自动断开')
+						]),
+						pRuleBody
+					]),
+					E('section', { 'class': 'bb-trace-card' }, [
+						E('div', { 'class': 'bb-trace-card-head' }, [
+							E('h3', {}, '目标与解析地址'),
+							E('div', {}, pDnsActions)
+						]),
+						E('div', { 'class': 'bb-tb-badges', style: 'margin-bottom:10px' }, [
+							UI.tag(pr.host + ':' + pr.port, 'neutral')
+						]),
+						pIpNodes
+					])
+				]));
+				return nodes;
 			}
 
 			if (st.running && !st.report) {

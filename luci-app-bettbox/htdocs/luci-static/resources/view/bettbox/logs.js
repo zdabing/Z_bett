@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require rpc';
+'require ui';
 'require bettbox.ui as UI';
 
 var callLogs = rpc.declare({ object: 'bettbox', method: 'get_logs' });
@@ -105,7 +106,34 @@ return view.extend({
  var chips=E('div',{'class':'chips'},[['','全部'],['info','信息'],['warning','警告'],['error','错误'],['debug','调试']].map(function(v){var b=E('button',{type:'button','class':'chip'+(!v[0]?' active':''),'aria-pressed':String(!v[0])},v[1]);b.addEventListener('click',function(){level=v[0];Array.from(chips.children).forEach(function(c){c.classList.toggle('active',c===b);c.setAttribute('aria-pressed',String(c===b));});draw();});return b;}));
  var pause=UI.button('暂停',function(){paused=!paused;pause.replaceChildren(UI.icon(paused?'refresh':'pause'),E('span',{},paused?'继续':'暂停'));draw();if(!paused)return refresh();},'','pause');
  function download(){var blob=new Blob([shown.join('\n')+'\n'],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=E('a',{href:url,download:'bettbox-'+new Date().toISOString().slice(0,10)+'.log'});document.body.appendChild(a);a.click();a.remove();window.setTimeout(function(){URL.revokeObjectURL(url);},5000);}
- var toolbar=E('div',{'class':'log-toolbar'},[UI.search('搜索域名、IP 或日志内容…',function(v){filter=v.toLowerCase();draw();}),chips,E('div',{'class':'button-row'},[pause,UI.button('清空',clearView,'','close'),UI.button('导出',download,'','download')])]);
+ function openDiagnostics(){
+	 return UI.job('support-bundle',[]).then(function(res){
+		 var text=String((res&&res.text)||'')
+			 .replace(/\b(https?|wss?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic|anytls|mierus|wireguard|wg|masque|naive\+https|naive\+quic|socks5h?|socks):\/\/[^\s'"]+/gi,function(m,s){return s+'://***';})
+			 .replace(/((?:secret|password|passwd|auth-key|authkey|token|private-key|pre-shared-key|psk|uuid|short-id|public-key|age_identity)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,'$1***')
+			 .replace(/\bAGE-SECRET-KEY-[A-Za-z0-9]+/g,'AGE-SECRET-KEY-***')
+			 .replace(/\bage1[a-z0-9]+/g,'age1***')
+			 .replace(/\btskey-[A-Za-z0-9-]+/g,'tskey-***')
+			 .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,'***-uuid')
+			 .replace(/\b([0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}):[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}\b/gi,'$1:xx:xx:xx')
+			 .replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g,function(m,a,b,c,d){
+				 var x=Number(a),y=Number(b),z=Number(c),w=Number(d);
+				 if(x>255||y>255||z>255||w>255)return m;
+				 var local=x===10||x===127||x===0||(x===192&&y===168)||(x===172&&y>=16&&y<32)||(x===100&&y>=64&&y<128)||(x===169&&y===254)||(x===198&&(y===18||y===19))||x>=224;
+				 return local?m:a+'.'+b+'.x.x';
+			 })
+			 .replace(/\b(?:2[0-9a-f]{3}|3[0-9a-f]{3}):[0-9a-f:]{4,}/gi,function(m){return m.split(':').slice(0,2).join(':')+':...';});
+		 if(!text.trim())throw new Error('诊断信息为空');
+		 var area=E('textarea',{'class':'field mono',rows:16,readonly:true,'aria-label':'脱敏诊断信息'},text);
+		 function saveTxt(){var blob=new Blob([text],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=E('a',{href:url,download:'bettbox-diagnostics-'+new Date().toISOString().slice(0,10)+'.txt'});document.body.appendChild(a);a.click();a.remove();window.setTimeout(function(){URL.revokeObjectURL(url);},5000);}
+		 UI.modal('脱敏诊断信息',[E('p',{'class':'small muted',style:'margin:0 0 10px'},'已自动打码订阅链接、密钥、UUID、MAC 后三段与公网 IP，可直接用于反馈问题。'),area],[
+			 UI.button('复制全部',function(){return UI.copy(text);},'primary','copy'),
+			 UI.button('下载 .txt',saveTxt,'','download'),
+			 UI.button('关闭',ui.hideModal)
+		 ]);
+	 });
+ }
+ var toolbar=E('div',{'class':'log-toolbar'},[UI.search('搜索域名、IP 或日志内容…',function(v){filter=v.toLowerCase();draw();}),chips,E('div',{'class':'button-row'},[pause,UI.button('清空',clearView,'','close'),UI.button('导出',download,'','download'),UI.button('诊断信息',openDiagnostics,'soft','shield')])]);
  var root=UI.page('logs','日志',[],[toolbar,E('div',{'class':'bb-log-state'},state),notice,list]);
  UI.poll(root,function(){if(!paused)return refresh();},3);refresh();return root;
  },handleSaveApply:null,handleSave:null,handleReset:null

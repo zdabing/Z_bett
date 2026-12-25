@@ -155,9 +155,48 @@ apply_live() {
 
 apply_service() {
 	# Settings can change inbound ports, DNS, routing, or the enabled flag.
-	# A full service transition applies all of them, including stopping a core
-	# when the user switches it off. start_service performs rendering once.
+	# When only runtime-patchable keys (mode / log_level) changed while the core
+	# is already ready and the rendered config is otherwise unchanged, apply via
+	# PATCH /configs to avoid an unnecessary restart.
 	if [ "$(uci_get bettbox.config.enabled)" = "1" ]; then
+		if [ -f "$BETTBOX_RUN/ready" ] && [ -f "$BETTBOX_RUN/last-good-uci.json" ] &&
+			[ -f "$BETTBOX_RUN/config.yaml" ] && api_call GET /version >/dev/null 2>&1; then
+			local delta prev_cfg before_hash after_hash
+			delta=$(ucode -e '
+				import { check_runtime_delta_file } from "/usr/libexec/bettbox/uci-snapshot.uc";
+				let r = check_runtime_delta_file(ARGV[0]);
+				if (r && r.patchable && length(keys(r.delta)) > 0) printf("%J", r.delta);
+			' "$BETTBOX_RUN/last-good-uci.json" 2>/dev/null || true)
+			if [ -n "$delta" ]; then
+				prev_cfg=$(mktemp "$BETTBOX_RUN/prepatch.XXXXXX") || prev_cfg=""
+				if [ -n "$prev_cfg" ]; then
+					chmod 600 "$prev_cfg"
+					cp "$BETTBOX_RUN/config.yaml" "$prev_cfg"
+					before_hash=$(grep -vE '^(mode|log-level):' "$prev_cfg" | sha256sum | awk '{print $1}')
+					if apply; then
+						after_hash=$(grep -vE '^(mode|log-level):' "$BETTBOX_RUN/config.yaml" | sha256sum | awk '{print $1}')
+						if [ -n "$before_hash" ] && [ "$before_hash" = "$after_hash" ] &&
+							api_call PATCH /configs "$delta" >/dev/null 2>&1; then
+							rm -f "$prev_cfg"
+							case "$delta" in
+							*'"mode"'*)
+								[ "$(uci_get bettbox.config.close_connections)" != "0" ] && api_call DELETE /connections '' >/dev/null 2>&1 || true
+								;;
+							esac
+							(umask 077; ucode -e 'import { save_snapshot_file } from "/usr/libexec/bettbox/uci-snapshot.uc"; exit(save_snapshot_file(ARGV[0]) ? 0 : 1);' "$BETTBOX_RUN/last-good-uci.json") || true
+							log "applied runtime-only settings without restart: $delta"
+							return 0
+						fi
+						cp "$prev_cfg" "$BETTBOX_RUN/config.yaml"
+						rm -f "$prev_cfg"
+						log "config changed beyond runtime PATCH or PATCH failed; falling back to service restart"
+					else
+						rm -f "$prev_cfg"
+						return 1
+					fi
+				fi
+			fi
+		fi
 		/etc/init.d/bettbox enable && /etc/init.d/bettbox restart
 	else
 		/etc/init.d/bettbox stop

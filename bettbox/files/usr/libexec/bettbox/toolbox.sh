@@ -130,6 +130,11 @@ trace_match() {
 	core_tool route-trace --data-urlencode "target=$1" --data-urlencode "network=${2:-tcp}" --data-urlencode "port=${3:-443}"
 }
 
+probe_match() {
+	[ -n "$1" ] || die 'usage: bettbox probe <target> [port]'
+	ucode -e 'import { run_probe } from "/usr/libexec/bettbox/probe.uc"; printf("%J\n", run_probe(ARGV[0], ARGV[1]));' "$1" "${2:-}"
+}
+
 traffic_stats() {
 	core_tool traffic-stats --data-urlencode "start=$1" --data-urlencode "end=$2" --data-urlencode "host=$3"
 }
@@ -321,12 +326,13 @@ ping) shift; local_ping "$@" ;;
 speedtest) shift; speed_test "$@" ;;
 media) media_unlock ;;
 trace) shift; trace_match "$@" ;;
+probe) shift; probe_match "$@" ;;
 traffic-stats) shift; traffic_stats "$@" ;;
 mrs) shift; mrs_lookup "$@" ;;
 nat) nat_detect ;;
 age) shift; age_tool "$@" ;;
 iperf) shift; iperf_run "$@" ;;
 *)
-	die "usage: toolbox.sh dns|ip|ping|speedtest|media|trace|traffic-stats|mrs|nat|age|iperf ..."
+	die "usage: toolbox.sh dns|ip|ping|speedtest|media|trace|probe|traffic-stats|mrs|nat|age|iperf ..."
 	;;
 esac

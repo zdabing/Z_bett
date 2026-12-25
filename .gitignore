@@ -11,6 +11,7 @@
 
 # local test harness dependencies and sessions
 /test/node_modules/
+/scripts/preview/.cache/
 logs-x86.txt
 __pycache__/
 *.py[cod]

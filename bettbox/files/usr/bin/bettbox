@@ -28,6 +28,8 @@ usage: bettbox <command> [args]
     speedtest [down_bytes] [up_bytes]
     media
     trace <target> [tcp|udp] [port]         rule-match tracing
+    probe <target> [port]                   real-connection rule probe via mixed-port
+    diagnostics                             collect redacted support diagnostics bundle
     traffic-stats <start> <end> [host]      date range in YYYY-MM-DD
     mrs <domain>                          geosite reverse lookup
     nat                                   STUN mapping detection
@@ -95,8 +97,11 @@ subscription|subscriptions)
 nodes)
 	exec ucode "$LIBEXEC/node-store.uc" "$@"
 	;;
-dns|ip|ping|speedtest|media|trace|traffic-stats|mrs|nat|age|iperf)
+dns|ip|ping|speedtest|media|trace|probe|traffic-stats|mrs|nat|age|iperf)
 	sh "$LIBEXEC/toolbox.sh" "$cmd" "$@"
+	;;
+diagnostics)
+	exec ucode -e 'import { collect_bundle } from "/usr/libexec/bettbox/diagnostics-bundle.uc"; print(collect_bundle());'
 	;;
 dashboard)
 	sh "$LIBEXEC/dashboard.sh" "$1"

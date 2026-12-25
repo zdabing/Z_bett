@@ -719,7 +719,35 @@ function onboarding(title,subtitle,steps){
 function modal(title,body,actions){mount();closeActiveSelect(false);var content=E('div',{'class':'bb-app bb-modal-content'},[E('div',{'class':'bb-dialog-body'},body),E('div',{'class':'button-row bb-dialog-actions'},actions||[button('关闭',ui.hideModal)])]);var res=ui.showModal(title,[content]);enhanceSelects(content);return res;}
 function field(label,control,help){var children=[E('span',{'class':'input-label'},label),control];if(help)children.push(E('span',{'class':'setting-help'},help));return E('label',{'class':'bb-form-field'},children);}
 function search(placeholder,fn){var input=E('input',{type:'search','class':'field',placeholder:placeholder,'aria-label':placeholder});input.addEventListener('input',function(){fn(input.value);});return E('label',{'class':'search'},[icon('search'),input]);}
-function copy(text){if(navigator.clipboard && window.isSecureContext)return navigator.clipboard.writeText(text).then(function(){ui.addNotification(null,E('p',{},'已复制'),'info');});modal('复制地址',[E('input',{'class':'field',value:text,readonly:true})]);}
+function copy(text){
+	var s=String(text==null?'':text);
+	function done(){ui.addNotification(null,E('p',{},'已复制'),'info');return true;}
+	function fallbackModal(){
+		var multiline=s.indexOf('\n')>=0||s.length>120;
+		var el=multiline?E('textarea',{'class':'field mono',rows:10,readonly:true},s):E('input',{'class':'field',value:s,readonly:true});
+		modal('复制内容',[el]);
+		window.setTimeout(function(){try{el.focus();el.select();}catch(_){}},30);
+		return false;
+	}
+	if(navigator.clipboard && window.isSecureContext){
+		return navigator.clipboard.writeText(s).then(done,function(){return fallbackModal();});
+	}
+	try{
+		var ta=document.createElement('textarea');
+		ta.value=s;
+		ta.setAttribute('readonly','');
+		ta.style.position='fixed';
+		ta.style.opacity='0';
+		ta.style.left='-9999px';
+		document.body.appendChild(ta);
+		ta.focus();
+		ta.select();
+		var ok=document.execCommand('copy');
+		ta.remove();
+		if(ok)return Promise.resolve(done());
+	}catch(_){}
+	return Promise.resolve(fallbackModal());
+}
 function waitJob(id,budget,onProgress,reconnect){var until=Date.now()+budget,failedSince=null;return new Promise(function(resolve,reject){function check(){getJob(id).then(function(res){failedSince=null;if(res.error){reject(new Error(res.error));return;}if(onProgress)onProgress(res);if(res.done){if(res.ok)resolve(res);else reject(new Error(res.text||'后台任务失败'));}else if(Date.now()>until)reject(new Error('任务仍未完成，请刷新服务状态后确认结果'));else window.setTimeout(check,650);}).catch(function(err){if(!reconnect){reject(err);return;}if(failedSince===null)failedSince=Date.now();if(Date.now()>until||Date.now()-failedSince>=90000){var pending=new Error('连接中断，请刷新页面或重新登录后确认安装结果');pending.unconfirmed=true;reject(pending);}else window.setTimeout(check,1000);});}check();});}
 function job(kind,args,onProgress){return startJob(kind,JSON.stringify(args||[])).then(checked).then(function(start){return waitJob(start.id,185000,onProgress);});}
 function operation(result){checked(result);var budget=Number(result.timeout_ms)||630000;budget=Math.max(1000,Math.min(result.reconnect?2430000:1230000,budget));return result.id?waitJob(result.id,budget,null,result.reconnect===true):result;}

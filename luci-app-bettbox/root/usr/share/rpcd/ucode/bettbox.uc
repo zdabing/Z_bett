@@ -308,12 +308,13 @@ function package_upload(request) {
 
 function diagnostic_start(request) {
 	let kind=request.args.kind, args=null;
-	if (!(kind in ['exit','connectivity','delay','toolbox','health'])) return {ok:false,error:'invalid diagnostic kind'};
+	if (!(kind in ['exit','connectivity','delay','toolbox','health','support-bundle'])) return {ok:false,error:'invalid diagnostic kind'};
 	try { args=json(request.args.args_json); } catch(e) {}
 	if(type(args)!='array'||length(args)>8) return {ok:false,error:'invalid diagnostic arguments'};
 	for(let arg in args) if(type(arg)!='string'||length(arg)>65536) return {ok:false,error:'invalid diagnostic argument'};
 	if(kind=='exit' && !(args[0] in ['direct','proxy'])) return {ok:false,error:'invalid exit mode'};
-	if(kind=='toolbox' && !(args[0] in ['dns','trace','traffic-stats'])) return {ok:false,error:'invalid tool'};
+	if(kind=='toolbox' && !(args[0] in ['dns','trace','probe','traffic-stats'])) return {ok:false,error:'invalid tool'};
+	if(kind=='support-bundle' && length(args)!=0) return {ok:false,error:'invalid support-bundle arguments'};
 	if(kind=='health' && (length(args)!=1 || type(args[0])!='string' || length(args[0])>253 || !match(args[0],/^[A-Za-z0-9_][A-Za-z0-9._-]*$/)))return {ok:false,error:'invalid health target'};
 	return create_job(kind,args);
 }

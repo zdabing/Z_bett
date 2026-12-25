@@ -28,7 +28,7 @@ jobs:
           sh -n bettbox/files/etc/init.d/bettbox-dns
           sh -n bettbox/files/etc/init.d/bettbox-home
           sh -n bettbox/files/etc/init.d/bettbox-sub
-          for script in bettbox/files/usr/libexec/bettbox/*.sh; do sh -n "$script" || exit 1; done
+          for script in bettbox/files/usr/libexec/bettbox/*.sh tests/run-ucode.sh; do sh -n "$script" || exit 1; done
 
       - uses: actions/setup-node@v4
         with:
@@ -36,7 +36,7 @@ jobs:
 
       - name: Check JavaScript, JSON, Python and YAML syntax
         run: |
-          find bettbox luci-app-bettbox -type f -name '*.js' -print0 | xargs -0 -r -n1 node --check
+          find bettbox luci-app-bettbox scripts/preview -type f -name '*.js' -print0 | xargs -0 -r -n1 node --check
           node .github/scripts/check-luci-jsmin.js
           python3 - <<'PY'
           import ast, json

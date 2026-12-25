@@ -161,6 +161,8 @@ service_started() {
 		/usr/libexec/bettbox/firewall.sh start &&
 		/usr/libexec/bettbox/dnsmasq.sh apply; then
 		(umask 077; bettbox_network_settings > "$RUN_DIR/network-settings")
+		(umask 077; ucode -e 'import { save_snapshot_file } from "/usr/libexec/bettbox/uci-snapshot.uc"; exit(save_snapshot_file(ARGV[0]) ? 0 : 1);' "$RUN_DIR/last-good-uci.json") ||
+			logger -t "$NAME" "failed to save runtime UCI rollback snapshot"
 		touch "$RUN_DIR/ready"
 		if [ -f "$RUN_DIR/flush-fakeip" ]; then
 			api_call POST /cache/fakeip/flush '' >/dev/null 2>&1 || true
@@ -249,7 +251,18 @@ restart() {
 	rc=$?
 	if [ "$rc" != 0 ] && [ -n "$previous" ] && [ "$compatible" = 1 ]; then
 		logger -t "$NAME" "new core failed; restoring last validated runtime config"
+		printf '%s\n' '新配置启动失败，正在自动恢复上一份可用运行配置…' >&2
 		cp "$previous" "$RUN_DIR/config.yaml" && start || logger -t "$NAME" "runtime rollback failed; network takeover remains released"
+	elif [ "$rc" != 0 ] && [ -n "$previous" ] && [ -f "$RUN_DIR/last-good-uci.json" ]; then
+		logger -t "$NAME" "new network settings failed; rolling back runtime UCI snapshot and last validated config"
+		if ucode -e 'import { restore_snapshot_file } from "/usr/libexec/bettbox/uci-snapshot.uc"; exit(restore_snapshot_file(ARGV[0]) ? 0 : 1);' "$RUN_DIR/last-good-uci.json" &&
+			cp "$previous" "$RUN_DIR/config.yaml" && start; then
+			logger -t "$NAME" "runtime UCI rollback succeeded; previous working service restored"
+			printf '%s\n' '新配置启动失败，已自动回滚到上一份可用设置并恢复服务' >&2
+		else
+			logger -t "$NAME" "runtime UCI rollback failed; takeover released, saved settings need correction"
+			printf '%s\n' '新配置启动失败，自动回滚恢复未成功，请检查日志并核对设置' >&2
+		fi
 	elif [ "$rc" != 0 ]; then
 		logger -t "$NAME" "no compatible runtime snapshot; takeover released, saved settings need correction"
 	fi

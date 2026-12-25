@@ -20,11 +20,14 @@ if (request.kind == 'exit') {
 	command='/usr/libexec/bettbox/network-check.sh delay '+q(args[0])+' '+q(args[1]);
 } else if (request.kind == 'toolbox') {
 	let tool = args[0];
-	if (!(tool in ['dns','trace','traffic-stats'])) die('bad diagnostic tool');
+	if (!(tool in ['dns','trace','probe','traffic-stats'])) die('bad diagnostic tool');
 	command = '/usr/libexec/bettbox/toolbox.sh ' + q(tool);
 	for (let i = 1; i < length(args); i++) {
 		command += ' ' + q(args[i]);
 	}
+} else if (request.kind == 'support-bundle') {
+	if (length(args) != 0) die('bad support-bundle args');
+	command = '/usr/bin/bettbox diagnostics';
 } else if (request.kind == 'service') {
 	if(length(args)!=1 || !(args[0] in ['start','stop','restart','apply']))die('bad service action');
 	if (args[0] == 'start') {
