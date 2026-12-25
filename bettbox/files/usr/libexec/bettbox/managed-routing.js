@@ -45,10 +45,12 @@ const proxyTestUrl = 'http://www.google.com/blank.html';
 // 直连策略组的默认延迟测试地址
 const directTestUrl = 'http://wifi.vivo.com.cn/blank.html';
 
-// 用于解析国内与直连域名以及节点自身的域名：腾讯低延迟 UDP + 阿里 DoH 跨厂商互备，避开 doh.pub 限流
-const chinaDNS = ['119.29.29.29#DIRECT', 'https://223.5.5.5/dns-query#DIRECT'];
-// 指定策略组查询，未命中分流规则的域名经默认代理兜底
-const policyDNS = (group) => [`tcp://1.1.1.1#${group}`, `8.8.8.8#${group}`];
+// 国内日常与直连域名解析：腾讯 + 阿里跨厂商纯 UDP（低延迟、不撞 DoH 限流、保留本地 GeoDNS）
+const chinaDNS = ['119.29.29.29#DIRECT', '223.5.5.5#DIRECT'];
+// 代理节点自身域名与 ECH (TYPE65) 解析：跨厂商 IP-DoH，防明文 53 污染且不拖慢国内日常查询
+const proxyServerDNS = ['https://223.5.5.5/dns-query#DIRECT', 'https://1.12.12.12/dns-query#DIRECT'];
+// 指定策略组查询，HTTP/2 持久复用 DoH 减少代理隧道内反复握手与 UDP 丢包
+const policyDNS = (group) => [`https://1.1.1.1/dns-query#${group}`, `https://dns.google/dns-query#${group}`];
 const groupDNS = (servers, group) => servers.map((server) => server.replace(/#.*$/, `#${encodeURIComponent(group)}`));
 // 用于解析其他的 DNS 服务器域名，支持纯IP，无故勿动
 const defaultDNS = ['223.6.6.6#DIRECT', '119.29.29.29#DIRECT'];
@@ -62,6 +64,7 @@ const presetHosts = {
 
   'dns.alidns.com': ['223.5.5.5', '223.6.6.6', '2400:3200::1', '2400:3200:baba::1'],
   'doh.pub': ['120.53.53.53', '1.12.12.12', '2402:4e00:1::', '2402:4e00::'],
+  'dns.google': ['8.8.8.8', '8.8.4.4'],
 };
 
 const prefixRules = [
@@ -263,7 +266,6 @@ const baseRuleProviders = {
   fakeip_filter: geosite('fakeip-filter'),
   connectcheck: geosite('connectivity-check'),
   cn: geosite('cn'),
-  douyin: geosite('douyin'),
 };
 
 const groupBaseOption = {
@@ -875,8 +877,6 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   return { orderedGroups, functionalRules, functionalIpRules, priorityRules, dnsPolicies, finalRuleProviders };
 }
 
-const douyinDNS = ['180.184.1.1#DIRECT', '180.184.2.2#DIRECT'];
-
 const snifferConfig = {
   enable: true,
   'force-dns-mapping': true,
@@ -989,9 +989,8 @@ function buildDnsAndHostsConfig(config, dnsPolicies, filteredProxies) {
     : fallbackNodeDns(config, filteredProxies);
   const proxyServerPolicy = nodeDns['proxy-server-nameserver-policy'] || {};
 
-  const nameserverPolicy = { '*': 'system', 'rule-set:private': 'system', 'rule-set:douyin': undefined };
+  const nameserverPolicy = { '*': 'system', 'rule-set:private': 'system' };
   for (const [provider, servers] of dnsPolicies) nameserverPolicy[`rule-set:${provider}`] ??= servers;
-  nameserverPolicy['rule-set:douyin'] ??= douyinDNS;
   nameserverPolicy[`rule-set:${['cn', ...directDnsRuleProviders].join(',')}`] = chinaDNS;
   for (const domain of domesticNasDomains) {
     nameserverPolicy[`+.${domain}`] = chinaDNS;
@@ -1018,7 +1017,7 @@ function buildDnsAndHostsConfig(config, dnsPolicies, filteredProxies) {
     'fake-ip-range6': '2001:2::1/48',
     nameserver: policyDNS('默认代理'),
     'nameserver-policy': nameserverPolicy,
-    'proxy-server-nameserver': chinaDNS,
+    'proxy-server-nameserver': proxyServerDNS,
     'direct-nameserver': chinaDNS,
     'direct-nameserver-follow-policy': true,
     ...(Object.keys(proxyServerPolicy).length > 0 && {

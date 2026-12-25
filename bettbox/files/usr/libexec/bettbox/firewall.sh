@@ -142,8 +142,35 @@ ensure_device_forward() {
 		meta mark "$MARK" ct direction original accept comment '"bettbox:device-tun"'
 }
 
+input_bypass_handles() {
+	nft -a list chain inet fw4 input 2>/dev/null |
+		awk '/comment "bettbox:input-bypass"/ && $(NF-1) == "handle" { print $NF }'
+}
+
+remove_input_bypass() {
+	nft list chain inet fw4 input >/dev/null 2>&1 || return 0
+	local handle
+	for handle in $(input_bypass_handles); do
+		case "$handle" in ''|*[!0-9]*) return 1 ;; esac
+		nft delete rule inet fw4 input handle "$handle" || return 1
+	done
+}
+
+ensure_input_bypass() {
+	nft list chain inet fw4 input >/dev/null 2>&1 || return 0
+	local handles count
+	handles=$(input_bypass_handles)
+	count=$(printf '%s\n' "$handles" | awk 'NF { n++ } END { print n + 0 }')
+	[ "$count" -eq 1 ] && return 0
+	[ "$count" -eq 0 ] || remove_input_bypass || return 1
+	# Keep LAN traffic redirected/tproxied to local bettbox listeners ahead of
+	# fw4's global syn_flood (25/s, burst 50) without touching WAN protection.
+	nft insert rule inet fw4 input ct mark "$MARK" accept comment '"bettbox:input-bypass"'
+}
+
 cleanup() {
 	remove_device_forward || return 1
+	remove_input_bypass || return 1
 	nft delete table inet "$TABLE" 2>/dev/null || true
 	if [ -f "$BETTBOX_RUN/device-tun" ]; then
 		local tun
@@ -255,7 +282,8 @@ $(reset_forward_chain "$lan")
 }
 NFT
 	if [ "$?" -ne 0 ]; then cleanup; return 1; fi
-	if ! ip rule add fwmark "$MARK" table 100 ||
+	if ! ensure_input_bypass ||
+		! ip rule add fwmark "$MARK" table 100 ||
 		! ip route add local default dev lo table 100; then
 		cleanup
 		return 1
@@ -299,6 +327,10 @@ $(dns_chains "$lan" "$dp")
 $(reset_forward_chain "$lan")
 }
 NFT
+	if [ "$?" -ne 0 ] || ! ensure_input_bypass; then
+		cleanup
+		return 1
+	fi
 }
 
 start_device_tun() {
@@ -382,7 +414,8 @@ NFT
 	(umask 077; printf '%s\n' "$lan" > "$BETTBOX_RUN/device-lan") || { cleanup; return 1; }
 	if ! ip route add default dev "$tun" table 100 ||
 		! ip rule add fwmark "$MARK" table 100 ||
-		! ensure_device_forward "$tun" "$lan"; then
+		! ensure_device_forward "$tun" "$lan" ||
+		! ensure_input_bypass; then
 		cleanup
 		return 1
 	fi
@@ -470,7 +503,8 @@ repair() {
 	if [ -f "$BETTBOX_RUN/device-ipv6" ] && ! ip -6 route show table 100 | grep -Fq "default dev $tun "; then
 		ip -6 route replace default dev "$tun" table 100 || return 1
 	fi
-	ensure_device_forward "$tun" "$lan"
+	ensure_device_forward "$tun" "$lan" || return 1
+	ensure_input_bypass
 }
 
 lock="$BETTBOX_RUN/firewall.lock"

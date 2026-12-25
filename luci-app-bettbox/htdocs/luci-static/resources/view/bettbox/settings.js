@@ -57,6 +57,7 @@ var SCHEMA = [
 		{ opt: 'test_interval', kind: 'value', label: _('自动测速间隔 (秒)'), ph: _('留空沿用订阅默认（如 600）') },
 		{ opt: 'test_tolerance', kind: 'value', label: _('延迟容差 (ms)'), ph: _('留空沿用订阅默认（如 50）') },
 		{ opt: 'geo_update_interval', kind: 'value', label: _('Geo 更新间隔 (小时)') },
+		{ opt: 'tcp_concurrent', kind: 'flag', def: '0', label: _('TCP 并发拨号'), sub: _('多 IP 域名同时发起并发 TCP 建连，路由器高并发下建议关闭以避免 SYN 风暴') },
 		{ opt: 'external_ui', kind: 'flag', label: _('内置面板 (zashboard)'), sub: _('在「设置 → 资源与维护」中安装') },
 		{ opt: 'geo_auto_update', kind: 'flag', label: _('自动更新 Geo'), sub: _('直连 GitHub 较慢或小内存路由建议关闭，改在「设置 → 资源与维护」手动更新') },
 		{ opt: 'quic_gso', section: 'experimental', kind: 'flag', label: 'quic-go-disable-gso' },

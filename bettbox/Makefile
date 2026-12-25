@@ -126,6 +126,9 @@ define Package/bettbox/install
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/bettbox $(1)/lib/upgrade/keep.d/bettbox
 
+	$(INSTALL_DIR) $(1)/usr/share/nftables.d/chain-pre/input
+	$(INSTALL_DATA) ./files/usr/share/nftables.d/chain-pre/input/20-bettbox.nft $(1)/usr/share/nftables.d/chain-pre/input/20-bettbox.nft
+
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/etc/config/bettbox $(1)/etc/config/bettbox
 

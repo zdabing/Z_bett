@@ -46,9 +46,9 @@ last_issue=''
 uptime_seconds() { local seconds rest; read -r seconds rest < /proc/uptime; printf '%s' "${seconds%.*}"; }
 while :; do
 	wait=$(interval)
-	case "$(uci_get bettbox.config.device_mode):$(uci_get bettbox.config.transparent_mode)" in
-	include:tun|exclude:tun) [ "$wait" -le 5 ] || wait=5 ;;
-	esac
+	if [ -f "$BETTBOX_RUN/device-tun" ]; then
+		[ "$wait" -le 15 ] || wait=15
+	fi
 	sleep "$wait"
 	if [ -f "$BETTBOX_RUN/device-tun" ]; then
 		/usr/libexec/bettbox/firewall.sh repair || log "device route recovery failed; will retry"

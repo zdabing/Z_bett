@@ -223,8 +223,8 @@ let patch = {
 	'tcp-concurrent': (uci('config', 'tcp_concurrent') == '1'),
 	'unified-delay': (uci('config', 'unified_delay') == '1'),
 	'keep-alive-interval': num(uci('config', 'keep_alive_interval'), 30),
-	// Track local processes when statistics is enabled. Forwarded devices have no local process.
-	'find-process-mode': uci('config', 'traffic_history') == '1' ? 'strict' : 'off',
+	// Forwarded LAN traffic has no local router PID; avoid /proc lookup on every connection.
+	'find-process-mode': 'off',
 	'global-ua': uci('config', 'global_ua') ?? 'clash.meta/v1.19.36',
 	'allow-lan': allow_lan,
 	'bind-address': bind_address,

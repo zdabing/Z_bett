@@ -1,0 +1,2 @@
+# Bypass fw4 syn_flood (25/s) for LAN connections already redirected/tproxied by bettbox
+ct mark 0x162 accept comment "bettbox:input-bypass"
