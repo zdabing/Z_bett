@@ -30,7 +30,7 @@ return view.extend({
 			return port && String(port) !== '0' ? host + ':' + port : ip;
 		}
 		function chainText(c) {
-			return Array.isArray(c.chains) && c.chains.length ? c.chains.slice().reverse().join(' → ') : '—';
+			return Array.isArray(c.chains) && c.chains.length ? c.chains.toReversed().join(' → ') : '—';
 		}
 		function date(value) { return value ? new Date(value).toLocaleString() : '—'; }
 		function isClosed(c) { return !!c.closed; }

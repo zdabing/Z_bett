@@ -143,7 +143,7 @@ return baseclass.extend({
 		var host = (rawHost && !isIPv4(rawHost) && !isIPv6(rawHost)) ? rawHost.replace(/\.$/, '').toLowerCase() : '';
 		var destIP = String(m.destinationIP || (rawHost && (isIPv4(rawHost) || isIPv6(rawHost)) ? rawHost : '')).trim();
 		var destPort = m.destinationPort ? String(m.destinationPort) : '';
-		var chains = Array.isArray(connection.chains) ? connection.chains.slice().reverse() : [];
+		var chains = Array.isArray(connection.chains) ? connection.chains.toReversed() : [];
 
 		var candidates = {
 			'DOMAIN-SUFFIX': host ? extractRootDomain(host) : '',

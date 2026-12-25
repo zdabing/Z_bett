@@ -316,7 +316,7 @@ return view.extend({
 				'aria-label': '测试域名'
 			});
 			domainInput.addEventListener('input', function() { st.domain = domainInput.value; });
-			domainInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); runHealth(); } });
+			domainInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); runHealth(); } });
 
 			var runBtn = UI.button(st.running ? '检测中…' : '开始检测', runHealth, 'primary', 'activity');
 			runBtn.disabled = st.running;
@@ -461,7 +461,7 @@ return view.extend({
 		}
 
 		function probeSummaryText(report) {
-			var chain = (report.chains || []).slice().reverse().join(' -> ') || '—';
+			var chain = (report.chains || []).toReversed().join(' -> ') || '—';
 			var rule = report.rule
 				? (report.payload ? (report.rule + '(' + report.payload + ')') : report.rule)
 				: '未命中规则（全局或直连模式）';
@@ -501,7 +501,7 @@ return view.extend({
 				'aria-label': '追踪目标'
 			});
 			targetInput.addEventListener('input', function() { st.target = targetInput.value; });
-			targetInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); runTrace(); } });
+			targetInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); runTrace(); } });
 
 			var modeSeg = makeSegmented([['simulate', '模拟追踪'], ['probe', '真实探测']], st.mode, function(val) {
 				if (st.mode === val) return;
@@ -524,7 +524,7 @@ return view.extend({
 				'aria-label': '目标端口'
 			});
 			portInput.addEventListener('input', function() { st.port = portInput.value; });
-			portInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); runTrace(); } });
+			portInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); runTrace(); } });
 
 			var portWrap = E('div', { 'class': 'bb-tb-port-wrap' }, [portInput].concat(['443', '80', '53'].map(function(p) {
 				var b = E('button', { type: 'button', 'class': 'bb-tb-chip' + (st.port === p ? ' active' : '') }, p);
@@ -586,7 +586,7 @@ return view.extend({
 					nodes.push(E('div', { 'class': 'bb-tb-placeholder' }, '输入任意域名或 IP，经 Mixed 端口发起一次真实 CONNECT 捕获实际命中的规则与节点链（命中后立即断开）。'));
 					return nodes;
 				}
-				var pChains = (pr.chains || []).slice().reverse();
+				var pChains = (pr.chains || []).toReversed();
 				var pChainNodes = [];
 				pChains.forEach(function(name, idx) {
 					if (idx > 0) pChainNodes.push(E('span', { 'class': 'bb-trace-arrow', 'aria-hidden': 'true' }, UI.icon('arrow')));
@@ -871,7 +871,7 @@ return view.extend({
 				'aria-label': '查询域名'
 			});
 			domainInput.addEventListener('input', function() { st.domain = domainInput.value; });
-			domainInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); runDns(); } });
+			domainInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); runDns(); } });
 
 			var runBtn = UI.button(st.running ? '查询中…' : '查询 DNS', runDns, 'primary', 'globe');
 			runBtn.disabled = st.running;
@@ -909,7 +909,7 @@ return view.extend({
 					'aria-label': '指定 DNS 服务器'
 				});
 				srvInput.addEventListener('input', function() { st.server = srvInput.value; });
-				srvInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); runDns(); } });
+				srvInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); runDns(); } });
 				optionsRow.push(E('div', { 'class': 'bb-tb-server-wrap' }, [srvInput].concat(['223.5.5.5', '119.29.29.29', '1.1.1.1', '8.8.8.8'].map(function(ip) {
 					var b = E('button', { type: 'button', 'class': 'bb-tb-chip' + (st.server === ip ? ' active' : '') }, ip);
 					b.addEventListener('click', function() { st.server = ip; runDns(); });
@@ -1092,7 +1092,7 @@ return view.extend({
 				'aria-label': '按域名过滤'
 			});
 			hostInput.addEventListener('input', function() { st.hostFilter = hostInput.value; });
-			hostInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); loadTraffic(); } });
+			hostInput.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); loadTraffic(); } });
 
 			var refreshBtn = UI.button(st.loading ? '查询中…' : '刷新统计', loadTraffic, 'primary', 'refresh');
 			refreshBtn.disabled = st.loading;

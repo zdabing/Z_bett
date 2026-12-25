@@ -519,7 +519,9 @@ function create(opts) {
 	});
 
 	advIpInput.addEventListener('keydown', function(ev) {
-		if (ev.key === 'Enter') { ev.preventDefault(); advIpAddBtn.click(); }
+		if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+		ev.preventDefault();
+		advIpAddBtn.click();
 	});
 
 	/* ---------- Add Device Modal ---------- */
@@ -668,7 +670,9 @@ function create(opts) {
 
 		modalSearch.addEventListener('input', paintCandidates);
 		modalSearch.addEventListener('keydown', function(ev) {
-			if (ev.key === 'Enter') { ev.preventDefault(); addSelectedDevices(); }
+			if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+			ev.preventDefault();
+			addSelectedDevices();
 		});
 		paintCandidates();
 

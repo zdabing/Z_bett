@@ -55,16 +55,14 @@ return baseclass.extend({
 			// init must supply the secret before the first request headers are built.
 			var opt = { method: method, headers: self._headers() };
 			if (body != null && body !== '') opt.body = body;
-			var abort = new AbortController();
-			opt.signal = abort.signal;
-			var timeout = window.setTimeout(function () { abort.abort(); }, 8000);
+			opt.signal = AbortSignal.timeout(8000);
 			return fetch(self.base + path, opt).then(function (res) {
 				return res.text().then(function (raw) {
 					var data = null;
 					if (raw.trim()) { try { data = JSON.parse(raw); } catch (e) {} }
 					return checked({ status: res.status, data: data, raw: raw });
 				});
-			}).finally(function () { window.clearTimeout(timeout); }).catch(function (err) {
+			}).catch(function (err) {
 				// Never replay a write after an ambiguous connection failure.
 				if (method !== 'GET' || err.httpStatus != null) throw err;
 				self.useRelay = true;
