@@ -74,7 +74,7 @@ function button(label,fn,kind,ico){
 var styles = { meridian:'Meridian 默认', apple:'Apple 卡片', host:'跟随宿主主题' };
 var styleLabels = { meridian:'Meridian', apple:'Apple', host:'跟随宿主' };
 var styleOrder = ['meridian', 'apple', 'host'];
-var accents = { blue:['极光蓝','#0071e3'], teal:['翡翠青','#0d9488'], indigo:['靛蓝紫','#4f46e5'], ink:['极简墨','#18181b'], amber:['暖琥珀','#d97706'] };
+var accents = { blue:['极光蓝','#0071e3'], teal:['翡翠青','#0d9488'], indigo:['靛蓝紫','#4f46e5'], ink:['极简墨','#18181b'], amber:['暖琥珀','#ea580c'] };
 var modes = { system:'跟随系统', light:'浅色', dark:'深色' };
 var appearanceKey = 'bettbox.appearance.v1';
 var appearance, systemScheme, appearanceListeners = [];
@@ -297,7 +297,7 @@ function enhanceSelect(sel) {
 	}
 
 	function close(refocus) {
-		if (menu && menu.parentNode) menu.parentNode.removeChild(menu);
+		var closingMenu = menu;
 		menu = null;
 		optionEls = [];
 		activeIdx = -1;
@@ -312,6 +312,18 @@ function enhanceSelect(sel) {
 			onReposition = null;
 		}
 		if (refocus && trigger.isConnected) trigger.focus();
+		if (closingMenu && closingMenu.parentNode) {
+			closingMenu.setAttribute('data-closing', '');
+			var anims = typeof closingMenu.getAnimations === 'function' ? closingMenu.getAnimations() : [];
+			if (anims.length) {
+				Promise.race([
+					Promise.allSettled(anims.map(function(a) { return a.finished; })),
+					new Promise(function(r) { window.setTimeout(r, 180); })
+				]).then(function() { if (closingMenu.parentNode) closingMenu.parentNode.removeChild(closingMenu); });
+			} else {
+				closingMenu.parentNode.removeChild(closingMenu);
+			}
+		}
 	}
 
 	function open() {
@@ -549,7 +561,7 @@ function mount(){
 	if(!link){
 		var guard=E('style',{id:'bettbox-fouc-guard'},'.bb-app{visibility:hidden}');
 		var reveal=function(){if(guard.parentNode)guard.remove();};
-		link=E('link',{id:'bettbox-ui-css',rel:'stylesheet',href:L.resource('bettbox/ui.css')+'?v=20261212-1'});
+		link=E('link',{id:'bettbox-ui-css',rel:'stylesheet',href:L.resource('bettbox/ui.css')+'?v=20261226-2'});
 		link.addEventListener('load',reveal,{once:true});
 		link.addEventListener('error',reveal,{once:true});
 		document.head.appendChild(guard);
@@ -605,13 +617,22 @@ function navigateTo(pageId, href, fromPopstate){
 			window.location.assign(href);
 			return;
 		}
-		current.replaceWith(nextRoot);
-		var pageMeta = PAGES.find(function(item){ return item[0] === pageId; });
-		if (pageMeta && document.title) {
-			var host = document.title.split('|')[0].trim();
-			document.title = (host ? host + ' | ' : '') + pageMeta[1];
+		var swap = function(){
+			current.replaceWith(nextRoot);
+			var pageMeta = PAGES.find(function(item){ return item[0] === pageId; });
+			if (pageMeta && document.title) {
+				var host = document.title.split('|')[0].trim();
+				document.title = (host ? host + ' | ' : '') + pageMeta[1];
+			}
+			window.scrollTo(0, 0);
+		};
+		var allowMotion = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		if (allowMotion && typeof document.startViewTransition === 'function') {
+			try { document.startViewTransition(swap); }
+			catch (_) { swap(); }
+		} else {
+			swap();
 		}
-		window.scrollTo(0, 0);
 	}).catch(function(){
 		if (seq !== navSeq) return;
 		window.location.assign(href);
@@ -716,6 +737,25 @@ function onboarding(title,subtitle,steps){
 		}))
 	]);
 }
+function closeDialog(dialogEl){
+	if (!dialogEl || !dialogEl.open) return Promise.resolve();
+	if (dialogEl.hasAttribute('data-closing')) return Promise.resolve();
+	dialogEl.setAttribute('data-closing', '');
+	var anims = typeof dialogEl.getAnimations === 'function' ? dialogEl.getAnimations({ subtree: true }) : [];
+	if (!anims.length) {
+		dialogEl.removeAttribute('data-closing');
+		if (dialogEl.open) dialogEl.close();
+		return Promise.resolve();
+	}
+	return Promise.race([
+		Promise.allSettled(anims.map(function(a) { return a.finished; })),
+		new Promise(function(r) { window.setTimeout(r, 420); })
+	]).then(function() {
+		if (!dialogEl.hasAttribute('data-closing')) return;
+		dialogEl.removeAttribute('data-closing');
+		if (dialogEl.open) dialogEl.close();
+	});
+}
 function modal(title,body,actions){mount();closeActiveSelect(false);var content=E('div',{'class':'bb-app bb-modal-content'},[E('div',{'class':'bb-dialog-body'},body),E('div',{'class':'button-row bb-dialog-actions'},actions||[button('关闭',ui.hideModal)])]);var res=ui.showModal(title,[content]);enhanceSelects(content);return res;}
 function field(label,control,help){var children=[E('span',{'class':'input-label'},label),control];if(help)children.push(E('span',{'class':'setting-help'},help));return E('label',{'class':'bb-form-field'},children);}
 function search(placeholder,fn){var input=E('input',{type:'search','class':'field',placeholder:placeholder,'aria-label':placeholder});input.addEventListener('input',function(){fn(input.value);});return E('label',{'class':'search'},[icon('search'),input]);}
@@ -752,4 +792,4 @@ function waitJob(id,budget,onProgress,reconnect){var until=Date.now()+budget,fai
 function job(kind,args,onProgress){return startJob(kind,JSON.stringify(args||[])).then(checked).then(function(start){return waitJob(start.id,185000,onProgress);});}
 function operation(result){checked(result);var budget=Number(result.timeout_ms)||630000;budget=Math.max(1000,Math.min(result.reconnect?2430000:1230000,budget));return result.id?waitJob(result.id,budget,null,result.reconnect===true):result;}
 if (typeof document !== 'undefined' && document.head && document.body) mount();
-return baseclass.extend({icon:icon,badge:badge,artwork:artwork,page:page,panel:panel,button:button,tag:tag,error:error,checked:checked,operation:operation,bytes:bytes,speed:speed,empty:empty,skeleton:skeleton,onboarding:onboarding,modal:modal,field:field,search:search,copy:copy,job:job,poll:trackPoll,mount:mount,navigate:navigateTo,themePicker:themePicker,appearanceControls:appearanceControls,enhanceSelect:enhanceSelect,enhanceSelects:enhanceSelects,pages:PAGES});
+return baseclass.extend({icon:icon,badge:badge,artwork:artwork,page:page,panel:panel,button:button,tag:tag,error:error,checked:checked,operation:operation,bytes:bytes,speed:speed,empty:empty,skeleton:skeleton,onboarding:onboarding,modal:modal,closeDialog:closeDialog,field:field,search:search,copy:copy,job:job,poll:trackPoll,mount:mount,navigate:navigateTo,themePicker:themePicker,appearanceControls:appearanceControls,enhanceSelect:enhanceSelect,enhanceSelects:enhanceSelects,pages:PAGES});

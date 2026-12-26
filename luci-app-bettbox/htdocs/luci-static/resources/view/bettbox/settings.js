@@ -73,7 +73,7 @@ function fieldFor(cfg,o){
 	if(o.kind==='flag'){var on=value==null?o.def==='1':value==='1';control=E('button',{type:'button','class':'switch'+(on?'':' off'),role:'switch','aria-checked':String(on),'aria-label':o.label});control.checked=on;control.addEventListener('click',function(){control.checked=!control.checked;control.classList.toggle('off',!control.checked);control.setAttribute('aria-checked',String(control.checked));control.dispatchEvent(new Event('change',{bubbles:true}));});return control;}
 	if(o.kind==='list'){control=E('select',{'class':'field','aria-label':o.label},(o.list||[]).map(function(item){return E('option',{value:item[0]},item[1]||item[0]);}));control.value=value||o.list[0][0];return control;}
 	if(o.kind==='list-multi'){control=E('textarea',{'class':'field',rows:2,'aria-label':o.label,autocomplete:'off'});control.value=Array.isArray(value)?value.join('\n'):value||'';if(o.ph)control.placeholder=o.ph;return control;}
-	var numeric=/(?:port$|interval$|mtu$|tolerance$)/.test(o.opt);control=E('input',{'class':'field',type:o.pass?'password':numeric?'number':'text','aria-label':o.label,autocomplete:o.pass?'new-password':'off'});control.value=value==null?'':value;if(o.ph)control.placeholder=o.ph;if(numeric)control.min='0';return control;
+	var numeric=/(?:port$|interval$|mtu$|tolerance$)/.test(o.opt),canMask=!!(o.pass&&window.CSS&&CSS.supports&&CSS.supports('-webkit-text-security','disc'));control=E('input',{'class':'field'+(canMask?' bb-secret-masked':''),type:(o.pass&&!canMask)?'password':numeric?'number':'text','aria-label':o.label,autocomplete:o.pass&&!canMask?'new-password':'off',autocorrect:o.pass?'off':null,autocapitalize:o.pass?'off':null,spellcheck:o.pass?'false':null,'data-bwignore':o.pass?'true':null,'data-1p-ignore':o.pass?'true':null,'data-lpignore':o.pass?'true':null,'data-form-type':o.pass?'other':null});control.value=value==null?'':value;if(o.ph)control.placeholder=o.ph;if(numeric)control.min='0';return control;
 }
 function readField(control,o){if(o.kind==='flag')return control.checked?'1':'0';if(o.kind==='list-multi')return control.value.split('\n').map(function(s){return s.trim();}).filter(Boolean);return control.value;}
 function watchField(control,o,changed){
@@ -106,7 +106,7 @@ function watchField(control,o,changed){
 return view.extend({
 	load:function(){return Promise.all([uci.load('bettbox'),callProxyGroups('GET','/proxies','').catch(function(){return null;}),callGetNodes().catch(function(){return null;})]);},
 	render:function(data){var inputs=[],selected='general',content=E('div',{'class':'settings-content','role':'region','aria-label':'基础与外观设置'}),sections=[],categories=[['general','基础与外观','settings'],['network','代理与 DNS','lan'],['devices','设备分流','lan'],['home','内网回家','home'],['resources','内核与维护','layers']],tunPanel=null;
-		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261212-1'}));
+		if(!document.getElementById('bettbox-settings-css'))document.head.appendChild(E('link',{id:'bettbox-settings-css',rel:'stylesheet',href:L.resource('bettbox/settings.css')+'?v=20261226-1'}));
 		var rawCat=new URLSearchParams(window.location.search).get('category'),openFold=rawCat==='other';
 		var requested=(rawCat==='tun'||rawCat==='dns'||rawCat==='other')?'network':rawCat;
 		if(categories.some(function(c){return c[0]===requested;}))selected=requested;

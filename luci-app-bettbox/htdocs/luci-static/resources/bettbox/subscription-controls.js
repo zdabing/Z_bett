@@ -2,7 +2,7 @@
 'require baseclass';
 'require bettbox.ui as UI';
 
-var nextId = 0, dialogs = 0, oldOverflow = '';
+var nextId = 0;
 
 function field(label, control, wide) {
 	var input = /^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName) ? control : control.querySelector('input,select,textarea');
@@ -21,14 +21,20 @@ function toggle(value, label, change) {
 function dialog(title, content, actions, options) {
 	options = options || {};
 	UI.mount();
-	if (!document.getElementById('bettbox-subscriptions-css')) document.head.appendChild(E('link', { id: 'bettbox-subscriptions-css', rel: 'stylesheet', href: L.resource('bettbox/subscriptions.css') + '?v=20261219-1' }));
+	if (!document.getElementById('bettbox-subscriptions-css')) document.head.appendChild(E('link', { id: 'bettbox-subscriptions-css', rel: 'stylesheet', href: L.resource('bettbox/subscriptions.css') + '?v=20261226-3' }));
 	var busy = false, closed = false, disabled = [], controller;
 	var body = E('div', { 'class': 'hub-dialog-body' }, content);
 	var footer = E('footer', { 'class': 'hub-dialog-foot' }, actions || []);
 	var close = UI.button('关闭', function() { return controller.close(); }, 'bb-icon-only', 'close'); close.setAttribute('aria-label', '关闭' + title);
 	var heading = E('h2', { id: 'bettbox-sub-dialog-' + (++nextId) }, title);
-	var element = E('dialog', { 'class': 'bb-app hub-dialog' + (options.drawer ? ' hub-drawer' : '') + (options.confirm ? ' hub-confirm' : '') + (options.className ? ' ' + options.className : ''), 'aria-labelledby': heading.id }, [
-		E('header', { 'class': 'hub-dialog-head' }, [heading, close]), body, footer]);
+	var headMain = options.headMeta ? E('div', { 'class': 'hub-dialog-head-main' }, [heading, options.headMeta]) : heading;
+	var parts = [E('header', { 'class': 'hub-dialog-head' }, [headMain, close])];
+	if (options.subheader) {
+		var sub = Array.isArray(options.subheader) ? options.subheader : [options.subheader];
+		parts.push(E('div', { 'class': 'hub-dialog-subheader' }, sub));
+	}
+	parts.push(body, footer);
+	var element = E('dialog', { 'class': 'bb-app hub-dialog' + (options.drawer ? ' hub-drawer' : '') + (options.confirm ? ' hub-confirm' : '') + (options.className ? ' ' + options.className : ''), 'aria-labelledby': heading.id, closedby: options.beforeClose ? 'closerequest' : 'any' }, parts);
 	controller = {
 		element: element, body: body, footer: footer,
 		setBusy: function(next) {
@@ -40,15 +46,24 @@ function dialog(title, content, actions, options) {
 			if (busy || closed) return Promise.resolve(false);
 			return Promise.resolve(force || !options.beforeClose ? true : options.beforeClose()).then(function(allowed) {
 				if (!allowed || closed) return false;
-				closed = true; element.close(); element.remove(); dialogs--;
-				if (!dialogs) document.body.style.overflow = oldOverflow;
-				if (options.onClose) options.onClose(); return true;
+				closed = true;
+				var finish = function() {
+					if (element.parentNode) element.remove();
+					if (options.onClose) options.onClose();
+					return true;
+				};
+				return UI.closeDialog ? UI.closeDialog(element).then(finish) : (element.close(), finish());
 			});
 		}
 	};
-	element.addEventListener('cancel', function(ev) { ev.preventDefault(); controller.close(); });
-	element.addEventListener('click', function(ev) { if (ev.target === element) controller.close(); });
-	if (!dialogs++) { oldOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden'; }
+	element.addEventListener('cancel', function(ev) { if (ev.cancelable) { ev.preventDefault(); controller.close(); } });
+	var outside = function(ev) {
+		var r = element.getBoundingClientRect();
+		return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+	};
+	var pressedOutside = false;
+	element.addEventListener('pointerdown', function(ev) { pressedOutside = outside(ev); });
+	element.addEventListener('pointerup', function(ev) { if (pressedOutside && outside(ev)) controller.close(); pressedOutside = false; });
 	document.body.appendChild(element); element.showModal(); return controller;
 }
 function confirm(title, message, label, danger) {

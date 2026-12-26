@@ -281,7 +281,7 @@ return view.extend({
 			return testURL;
 		}
 		if (!document.getElementById('bettbox-proxy-state-css'))
-			document.head.appendChild(E('link', { id: 'bettbox-proxy-state-css', rel: 'stylesheet', href: L.resource('bettbox/proxy-state.css') + '?v=20261219-1' }));
+			document.head.appendChild(E('link', { id: 'bettbox-proxy-state-css', rel: 'stylesheet', href: L.resource('bettbox/proxy-state.css') + '?v=20261226-2' }));
 		var host = E('div', { 'class': 'v4-groups', 'aria-live': 'off' });
 		var banner = E('div', { 'class': 'v4-connection-state', role: 'status', hidden: true });
 		var count = E('span', { 'class': 'v4-group-count' }, '—');
@@ -444,7 +444,7 @@ return view.extend({
 				E('div', { 'class': 'v4-loading', role: 'status' }, [UI.icon('refresh'), document.createTextNode('正在读取节点配置…')])
 			]);
 			var actions = E('div', { 'class': 'button-row bb-proxy-share-actions' }, [UI.button('关闭', ui.hideModal)]);
-			UI.modal('配置信息 · ' + (proxy.name || ''), [body, actions]);
+			UI.modal('配置信息 · ' + (proxy.name || ''), body, [actions]);
 			Core.get('/bettbox/proxy-config?name=' + encode(proxy.name)).then(function(res) {
 				var data = res && res.data;
 				if (!data || !data.yaml) throw new Error('未能读取节点配置');
@@ -793,7 +793,7 @@ return view.extend({
 				]),
 				UI.field('批量结果复用', reuse),
 				E('div', { 'class': 'bb-test-usage-row' }, [usageText, clearBtn])
-			], [UI.button('保存', function() {
+			], [UI.button('取消', ui.hideModal), UI.button('保存', function() {
 				var address = input.value.trim();
 				try { if (!/^https?:$/.test(new URL(address).protocol)) throw new Error(); }
 				catch(e) { throw new Error('请输入有效的 http(s) 测试地址'); }
@@ -810,7 +810,7 @@ return view.extend({
 					draw();
 					refreshRankings();
 				});
-			}, 'primary', 'save'), UI.button('取消', ui.hideModal)]);
+			}, 'primary', 'save')]);
 			DelayStability.fetchUsage().then(function(u) {
 				usageText.textContent = '延迟历史：' + (u.points || 0) + ' 个样本 · ' + UI.bytes(u.size || 0);
 			});

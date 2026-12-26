@@ -184,7 +184,7 @@ return view.extend({
 			document.head.appendChild(E('link', {
 				id: 'bettbox-health-css',
 				rel: 'stylesheet',
-				href: L.resource('bettbox/health.css') + '?v=20261202-2'
+				href: L.resource('bettbox/health.css') + '?v=20261226-1'
 			}));
 		}
 

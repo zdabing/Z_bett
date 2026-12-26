@@ -39,7 +39,20 @@ return baseclass.extend({
 			var el = E('input', Object.assign({ 'class': 'field', type: type || 'text' }, attributes || {})); el.value = value || '';
 			el.addEventListener('input', changed); return el;
 		}
-		var label = input(name), url = input(p.url, 'password', { autocomplete: 'off' });
+		var canMaskText = !!(window.CSS && CSS.supports && CSS.supports('-webkit-text-security', 'disc'));
+		var urlHidden = true;
+		var label = input(name);
+		var url = input(p.url, canMaskText ? 'text' : 'password', {
+			autocomplete: 'off',
+			autocorrect: 'off',
+			autocapitalize: 'off',
+			spellcheck: 'false',
+			'data-bwignore': 'true',
+			'data-1p-ignore': 'true',
+			'data-lpignore': 'true',
+			'data-form-type': 'other'
+		});
+		if (canMaskText) url.classList.add('hub-secret-masked');
 		var mergePrefix = input(p.merge_prefix, 'text', { maxlength: 32, placeholder: '可选，合并时区分同名节点' });
 		var dlModeValue = ['auto', 'direct', 'proxy'].indexOf(p.download_mode) >= 0 ? p.download_mode : 'auto';
 		var downloadMode = E('select', { 'class': 'field', 'aria-label': '下载方式' }, [
@@ -455,7 +468,12 @@ return baseclass.extend({
 			Array.from(tabs.children).forEach(function(b) { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', String(b.dataset.tab === tab)); });
 			error.textContent = '';
 			if (tab === 'basic') {
-				var reveal = UI.button('显示', function() { url.type = url.type === 'password' ? 'text' : 'password'; reveal.querySelector('span').textContent = url.type === 'password' ? '显示' : '隐藏'; }, '', 'eye');
+				var reveal = UI.button(urlHidden ? '显示' : '隐藏', function() {
+					urlHidden = !urlHidden;
+					if (canMaskText) url.classList.toggle('hub-secret-masked', urlHidden);
+					else url.type = urlHidden ? 'password' : 'text';
+					reveal.querySelector('span').textContent = urlHidden ? '显示' : '隐藏';
+				}, '', 'eye');
 				var autoToggle = H.toggle(auto, '自动更新', function(value) { auto = value; interval.disabled = period.disabled = !value; changed(); }); interval.disabled = period.disabled = !auto;
 				var infoFields = merged
 					? [H.field('名称', label, true), E('p', { 'class': 'wide small muted', style: 'margin:0' }, '合并配置随成员订阅自动重建。')]
@@ -601,8 +619,18 @@ return baseclass.extend({
 			}).finally(function() { busy = false; box.setBusy(false); if (box.element.isConnected) drawOptions(); });
 		}
 		var saveButton = UI.button(config.active ? '保存并应用' : '保存', save, 'primary', 'save');
-		box = H.dialog('编辑订阅', [E('div', { 'class': 'hub-editor-context' }, [UI.badge(merged ? 'layers' : 'file', 'bb-small-icon', merged ? 'purple' : 'blue'), E('strong', {}, name), config.active ? UI.tag('当前使用') : '']), tabs, content], [status, E('div', {}, [UI.button('取消', function() { return box.close(); }), saveButton])], {
-			drawer: true, beforeClose: function() { if (busy) return false; return !dirty || H.confirm('放弃修改', '订阅有未保存的修改，确定放弃？', '放弃修改', true); }
+		var headName = E('strong', {}, name);
+		label.addEventListener('input', function() { headName.textContent = label.value.trim() || p.id; });
+		var headMeta = E('div', { 'class': 'hub-dialog-head-meta' }, [
+			UI.badge(merged ? 'layers' : 'file', 'bb-small-icon', merged ? 'purple' : 'blue'),
+			headName,
+			config.active ? UI.tag('当前使用') : ''
+		]);
+		box = H.dialog('编辑订阅', [content], [status, E('div', {}, [UI.button('取消', function() { return box.close(); }), saveButton])], {
+			drawer: true,
+			headMeta: headMeta,
+			subheader: tabs,
+			beforeClose: function() { if (busy) return false; return !dirty || H.confirm('放弃修改', '订阅有未保存的修改，确定放弃？', '放弃修改', true); }
 		});
 		renderTab(true);
 		if (tab === 'advanced' && (config.focus === 'shared' || config.focus === 'rules')) {

@@ -93,8 +93,8 @@ function showQrModal(title, urlText) {
 		E('p', { 'class': 'small muted' }, '使用 FlClash / Mihomo Party / Shadowrocket 扫码导入，客户端更新订阅时将自动同步最新节点与流量信息。')
 	]);
 	UI.modal(title, body, [
-		UI.button('复制链接', function() { copyText(urlText, '订阅链接'); }, 'primary', 'copy'),
-		UI.button('关闭', ui.hideModal)
+		UI.button('关闭', ui.hideModal),
+		UI.button('复制链接', function() { copyText(urlText, '订阅链接'); }, 'primary', 'copy')
 	]);
 }
 

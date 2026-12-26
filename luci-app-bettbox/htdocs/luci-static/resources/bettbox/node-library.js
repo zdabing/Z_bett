@@ -489,11 +489,6 @@ return baseclass.extend({
 			];
 
 			box = H.dialog('编辑节点', [
-				E('div', { 'class': 'hub-editor-context' }, [
-					E('span', { 'class': 'hub-node-proto' }, protoLabel(node)),
-					E('strong', {}, node.name || node.id),
-					endpointText(node) ? UI.tag(endpointText(node)) : ''
-				]),
 				E('div', { 'class': 'hub-editor-content' }, sections.concat([error]))
 			], [
 				status,
@@ -504,6 +499,11 @@ return baseclass.extend({
 				])
 			], {
 				drawer: true,
+				headMeta: E('div', { 'class': 'hub-dialog-head-meta' }, [
+					E('span', { 'class': 'hub-node-proto' }, protoLabel(node)),
+					E('strong', {}, node.name || node.id),
+					endpointText(node) ? UI.tag(endpointText(node)) : ''
+				]),
 				beforeClose: function() {
 					if (saving) return false;
 					return !dirty || H.confirm('放弃修改', '节点配置有未保存的修改，确定放弃？', '放弃修改', true);

@@ -199,7 +199,7 @@ return baseclass.extend({
 				confirm.querySelector('span').textContent = mode === 'new' ? '创建并编辑' : '导入脚本'; error.textContent = '';
 			}
 			[['url','链接导入'],['file','文件导入'],['new','新建代码']].forEach(function(item) { var b = E('button', { type: 'button', role: 'tab', 'data-mode': item[0] }, item[1]); b.addEventListener('click', function() { mode = item[0]; sourceForm(); }); tabs.appendChild(b); });
-			sourceForm(); box = H.dialog('添加脚本', [tabs, form, error], [UI.button('取消', function() { return box.close(); }), confirm]);
+			sourceForm(); box = H.dialog('添加脚本', [form, error], [UI.button('取消', function() { return box.close(); }), confirm], { subheader: tabs });
 		}
 		function activate() {
 			if (queueStarted) return; queueStarted = true;

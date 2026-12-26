@@ -177,6 +177,7 @@ function renderContent(data) {
 			UI.field('Bettbox APK', inputs[0]),
 			UI.field('LuCI APK', inputs[1])
 		], [
+			UI.button('取消', ui.hideModal),
 			UI.button('上传并更新', function() {
 				if (coreBusy || packageBusy || packages.updating) throw new Error('已有更新任务，请稍后重试');
 				var files = inputs.map(function(input) { return input.files[0]; });
@@ -199,8 +200,7 @@ function renderContent(data) {
 						return packageUpload('remove', directory, 0).catch(function() {}).then(function() { throw err; });
 					});
 				});
-			}, 'primary', 'file'),
-			UI.button('取消', ui.hideModal)
+			}, 'primary', 'file')
 		]);
 	}
 
@@ -336,7 +336,7 @@ function renderContent(data) {
 			E('p', {}, '恢复将替换 Bettbox 配置和归档中的有效订阅、脚本、规则（损坏的订阅将自动跳过并展示详情），并按配置启停服务。建议先导出当前备份。'),
 			UI.field('本地备份文件', file, 'tar 格式，最大 64MB。'),
 			result
-		], [uploadBtn, cancelBtn]);
+		], [cancelBtn, uploadBtn]);
 	}
 	function panelInstall() {
 		message.textContent = '正在安装 / 更新面板…';

@@ -150,10 +150,12 @@ function buildPanel(initialData, onRefresh) {
 	}));
 	var portInput = E('input', { 'class': 'field', type: 'number', min: '1', max: '65535', autocomplete: 'off', 'aria-label': '监听端口' });
 	var ipv6Switch = makeSwitch(savedSnap.listen_ipv6, 'IPv6 双栈监听', markDirty);
-	var pwdInput = E('input', { 'class': 'field', type: 'password', autocomplete: 'new-password', 'aria-label': '连接密码 / 密钥' });
+	var canMaskSecret = !!(window.CSS && CSS.supports && CSS.supports('-webkit-text-security', 'disc'));
+	var pwdInput = E('input', { 'class': 'field' + (canMaskSecret ? ' bb-secret-masked' : ''), type: canMaskSecret ? 'text' : 'password', autocomplete: canMaskSecret ? 'off' : 'new-password', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-bwignore': 'true', 'data-1p-ignore': 'true', 'data-lpignore': 'true', 'data-form-type': 'other', 'aria-label': '连接密码 / 密钥' });
 	var pwdToggleBtn = UI.button('显示', function() {
 		showSecret = !showSecret;
-		pwdInput.type = showSecret ? 'text' : 'password';
+		if (canMaskSecret) pwdInput.classList.toggle('bb-secret-masked', !showSecret);
+		else pwdInput.type = showSecret ? 'text' : 'password';
 		pwdToggleBtn.querySelector('span').textContent = showSecret ? '隐藏' : '显示';
 	}, '', 'eye');
 	var pwdGenBtn = UI.button('随机生成', function() {
@@ -667,7 +669,7 @@ return baseclass.extend({
 			document.head.appendChild(E('link', {
 				id: 'bettbox-homebound-css',
 				rel: 'stylesheet',
-				href: L.resource('bettbox/homebound.css') + '?v=20261202-2'
+				href: L.resource('bettbox/homebound.css') + '?v=20261226-1'
 			}));
 		}
 		var host = E('div', { 'class': 'bb-home-host' });
