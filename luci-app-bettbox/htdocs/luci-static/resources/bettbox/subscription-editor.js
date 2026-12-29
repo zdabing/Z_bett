@@ -464,6 +464,26 @@ return baseclass.extend({
 			out.push(E('section', { 'class': 'hub-form-section hub-disabled' }, '当前不启用额外分流脚本。如需临时补充少量规则，可在「高级 → 附加规则」中置顶添加。'));
 			return out;
 		}
+		function showError(msg, notify) {
+			error.textContent = msg || '';
+			if (!msg) return;
+			if (notify) UI.error(msg);
+			window.requestAnimationFrame(function() {
+				if (error.isConnected) error.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+			});
+		}
+		function mergeDependents() {
+			var list = Array.isArray(config.profiles) ? config.profiles : (uci.sections('bettbox', 'subscription') || []).map(function(s) {
+				var raw = s.merge_members;
+				var members = Array.isArray(raw) ? raw : String(raw || '').trim().split(/\s+/).filter(Boolean);
+				return { id: s['.name'], label: s.label || s['.name'], merge_members: members };
+			});
+			return list.filter(function(item) {
+				return item && item.id !== p.id && Array.isArray(item.merge_members) && item.merge_members.indexOf(p.id) >= 0;
+			}).map(function(item) {
+				return item.label || item.id;
+			});
+		}
 		function renderTab(resetScroll) {
 			Array.from(tabs.children).forEach(function(b) { b.classList.toggle('active', b.dataset.tab === tab); b.setAttribute('aria-selected', String(b.dataset.tab === tab)); });
 			error.textContent = '';
@@ -484,12 +504,18 @@ return baseclass.extend({
 				content.replaceChildren.apply(content, routingControls().concat([error]));
 				if (mode === 'script') drawOptions();
 			} else {
+				var usedBy = mergeDependents();
+				var deleteReason = config.active
+					? '当前正在使用此订阅，请先选用其他订阅后再删除。'
+					: (usedBy.length ? ('正被合并订阅「' + usedBy.join('、') + '」引用，请先删除对应合并订阅或移出该成员后再删除。') : '');
 				var remove = UI.button('删除订阅', function() {
 					return H.confirm('删除订阅', '确定删除“' + (label.value || p.id) + '”？', '删除订阅', true).then(function(yes) {
 						if (!yes) return; busy = true; box.setBusy(true);
-						return deleteRPC(p.id).then(UI.checked).then(config.onSaved).then(function() { busy = false; box.setBusy(false); return box.close(true); }).catch(function(err) { error.textContent = err.message; }).finally(function() { busy = false; box.setBusy(false); });
+						return deleteRPC(p.id).then(UI.checked).then(config.onSaved).then(function() { busy = false; box.setBusy(false); return box.close(true); }).catch(function(err) { showError(err.message, true); }).finally(function() { busy = false; box.setBusy(false); });
 					});
-				}, 'danger', 'close'); remove.disabled = config.active; if (config.active) remove.title = '请先选用其他订阅';
+				}, 'danger', 'close');
+				remove.disabled = config.active || usedBy.length > 0;
+				if (deleteReason) remove.title = deleteReason;
 				var advBlocks = [
 					section('附加规则', [E('div', { 'class': 'hub-form-grid' }, [H.field('分流预设', preset), H.field('另存为分流预设', presetName), H.field('规则内容', rules, true)])]),
 					section('全局托管共享规则', [
@@ -513,7 +539,10 @@ return baseclass.extend({
 						])
 					]));
 				}
-				advBlocks.push(E('section', { 'class': 'hub-form-section hub-delete-section' }, [E('h3', {}, '删除订阅'), remove]), error);
+				var deleteCopy = E('div', { 'class': 'hub-setting-copy', style: 'min-width:0;flex:1' }, deleteReason
+					? [E('h3', {}, '删除订阅'), E('p', { 'class': 'small muted', style: 'margin:4px 0 0' }, deleteReason)]
+					: [E('h3', {}, '删除订阅')]);
+				advBlocks.push(E('section', { 'class': 'hub-form-section hub-delete-section', style: 'gap:14px' }, [deleteCopy, remove]), error);
 				content.replaceChildren.apply(content, advBlocks);
 			}
 			if (resetScroll === true) box.body.scrollTop = 0;
@@ -523,13 +552,13 @@ return baseclass.extend({
 			var b = E('button', { type: 'button', role: 'tab', 'data-tab': item[0] }, item[1]); b.addEventListener('click', function() { tab = item[0]; renderTab(true); }); tabs.appendChild(b);
 		});
 		function save() {
-			error.textContent = '';
+			showError('');
 			var intervalValue = Number(interval.value), options = selected ? entry(selected) : null;
-			if (!label.value.trim()) { tab = 'basic'; renderTab(true); error.textContent = '请输入订阅名称'; return; }
-			if (!merged && !/^(https?|file):\/\//.test(url.value.trim())) { tab = 'basic'; renderTab(true); error.textContent = '请输入有效的订阅链接'; return; }
-			if (!merged && (!Number.isInteger(intervalValue) || intervalValue < 1 || intervalValue > 10080)) { tab = 'basic'; renderTab(true); error.textContent = '更新间隔应为 1 至 10080 分钟'; return; }
-			if (useScript && (!selected || !scripts.some(function(s) { return s.name === selected; }))) { tab = 'routing'; mode = 'script'; renderTab(false); error.textContent = '请选择存在的覆写脚本'; return; }
-			if (useScript && !options.loaded && selected !== p.script) { tab = 'routing'; mode = 'script'; renderTab(false); error.textContent = '脚本开关尚未成功提取，请重试'; return; }
+			if (!label.value.trim()) { tab = 'basic'; renderTab(true); showError('请输入订阅名称'); return; }
+			if (!merged && !/^(https?|file):\/\//.test(url.value.trim())) { tab = 'basic'; renderTab(true); showError('请输入有效的订阅链接'); return; }
+			if (!merged && (!Number.isInteger(intervalValue) || intervalValue < 1 || intervalValue > 10080)) { tab = 'basic'; renderTab(true); showError('更新间隔应为 1 至 10080 分钟'); return; }
+			if (useScript && (!selected || !scripts.some(function(s) { return s.name === selected; }))) { tab = 'routing'; mode = 'script'; renderTab(false); showError('请选择存在的覆写脚本'); return; }
+			if (useScript && !options.loaded && selected !== p.script) { tab = 'routing'; mode = 'script'; renderTab(false); showError('脚本开关尚未成功提取，请重试'); return; }
 			if (useManaged) {
 				var enabled = managed.routes.filter(function(route) { return route.enabled; });
 				var regionNames = managed.customRegions.map(function(region) { return region.name; });
@@ -538,7 +567,7 @@ return baseclass.extend({
 					try { new RegExp(region.regex); return false; } catch (err) { return true; }
 				})) {
 					tab = 'routing'; mode = 'managed'; renderTab(false);
-					error.textContent = '请检查自定义地区名称和正则';
+					showError('请检查自定义地区名称和正则');
 					return;
 				}
 				var seenNames = Object.create(null);
@@ -554,20 +583,20 @@ return baseclass.extend({
 					tab = 'routing';
 					mode = 'managed';
 					renderTab(false);
-					error.textContent = '请检查分流名称和规则集';
+					showError('请检查分流名称和规则集');
 					return;
 				}
 			}
 			var list = rules.value.split('\n').map(function(v) { return v.trim(); }).filter(Boolean);
 			var sharedList = sharedRules.value.split('\n').map(function(v) { return v.trim(); }).filter(Boolean);
 			if (sharedList.length > 512) {
-				error.textContent = '全局共享规则最多保存 512 条';
+				showError('全局共享规则最多保存 512 条');
 				return;
 			}
 			var newPreset = presetName.value.trim();
 			if (newPreset && (!list.length || list.length > 512 || newPreset.length > 64 || /[\r\n]/.test(newPreset) ||
 			    Object.prototype.hasOwnProperty.call(presets, newPreset) || Object.keys(presets).length >= 32)) {
-				error.textContent = '预设需要唯一名称和 1 至 512 条规则，最多保存 32 个预设';
+				showError('预设需要唯一名称和 1 至 512 条规则，最多保存 32 个预设');
 				return;
 			}
 			busy = true; box.setBusy(true); status.textContent = '正在保存…';
@@ -615,7 +644,7 @@ return baseclass.extend({
 				if (regenerate) { status.textContent = '正在重新合并…'; return refreshMergeRPC(p.id, '0', '1', '1').then(UI.operation); }
 				if (config.active) { status.textContent = '正在应用配置…'; return applyRPC().then(UI.operation); }
 			}).then(config.onSaved).then(function() { busy = false; box.setBusy(false); dirty = false; return box.close(true); }).catch(function(err) {
-				error.textContent = (committed ? '配置已保存，应用或刷新失败：' : '保存失败：') + err.message; status.textContent = '请检查后重试';
+				showError((committed ? '配置已保存，应用或刷新失败：' : '保存失败：') + err.message, true); status.textContent = '请检查后重试';
 			}).finally(function() { busy = false; box.setBusy(false); if (box.element.isConnected) drawOptions(); });
 		}
 		var saveButton = UI.button(config.active ? '保存并应用' : '保存', save, 'primary', 'save');

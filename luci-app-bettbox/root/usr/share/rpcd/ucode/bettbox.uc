@@ -8,7 +8,7 @@
 
 import { access, lstat, lsdir, mkdtemp, popen, readfile, rename, rmdir, stat, unlink, writefile } from 'fs';
 import { cursor } from 'uci';
-import { valid_script_name, valid_script_url, script_info, save_script_source, write_script, delete_script } from '/usr/libexec/bettbox/script-store.uc';
+import { valid_script_name, valid_script_rev, valid_script_url, script_info, save_script_source, write_script, delete_script, list_script_history, read_script_history, restore_script_history } from '/usr/libexec/bettbox/script-store.uc';
 
 function shellquote(s) {
 	return sprintf("'%s'", replace(s, /'/g, "'\\''"));
@@ -169,8 +169,9 @@ function status_obj() {
 	try { if (service_result.ok) service = json(service_result.text); } catch (e) {}
 	let pid=service?.bettbox?.instances?.core?.pid, rss=null;
 	let runtime=stat('/var/run/bettbox/config.yaml');
-	let stamp=sprintf('%s:%s:%s',runtime?.mtime??0,runtime?.size??0,runtime?.ino??0), health=null;
+	let stamp=sprintf('%s:%s:%s',runtime?.mtime??0,runtime?.size??0,runtime?.ino??0), health=null, wd_state=null;
 	try { health=json(readfile('/var/run/bettbox/health.json')); } catch(e) {}
+	try { let w=json(readfile('/var/run/bettbox/watchdog-state.json')); if (type(w) == 'object' && type(w.state) == 'string') wd_state = w; } catch(e) {}
 	if(health?.pid!=pid || health?.config_stamp!=stamp || type(health?.checked_at)!='int' || health.checked_at>time() || time()-health.checked_at>600)health=null;
 	if(type(pid)=='int' && pid>0){let m=match(readfile('/proc/'+pid+'/status')??'',/VmRSS:\s+([0-9]+) kB/);if(m)rss=int(m[1])*1024;}
 	/* instant by design: no internal curl here — views read live core state
@@ -185,6 +186,7 @@ function status_obj() {
 		pid: pid,
 		config_stamp: stamp,
 		health: health,
+		watchdog_state: wd_state,
 		mode: ctx.get('bettbox', 'config', 'mode') ?? 'rule',
 		profile: ctx.get('bettbox', 'config', 'profile') ?? '',
 		controller: ctx.get('bettbox', 'config', 'external_controller') ?? '127.0.0.1:9097',
@@ -210,7 +212,7 @@ function remove_apk_upload(dir) {
 	for(let file in APK_UPLOAD_FILES)unlink(dir+'/'+file);
 	rmdir(dir);
 }
-function create_job(kind, args, upload) {
+function create_job(kind, args, upload, input_content) {
 	let service = kind == 'service' || kind == 'core' || kind == 'package', active=0;
 	for(let entry in (lsdir('/tmp') ?? [])){
 		let name=type(entry)=='string'?entry:entry?.name;
@@ -229,12 +231,13 @@ function create_job(kind, args, upload) {
 	let id=split(dir,'/')[2];
 	if(!valid_job(id))return {ok:false,error:'could not create diagnostic workspace'};
 	if(writefile(dir+'/request',sprintf('%J',{kind:kind,args:args}))==null)return {ok:false,error:'could not save diagnostic request'};
+	if(input_content!=null && writefile(dir+'/input',input_content)==null)return {ok:false,error:'could not save job input'};
 	if(service && writefile('/var/run/bettbox-service.lock/job',id)==null)return {ok:false,error:'could not save service job'};
 	// Release admission when the worker actually finishes, even if its page was
 	// closed. A completed job must not leave the watchdog disabled indefinitely.
 	let unlock=service?'if [ "$(cat /var/run/bettbox-service.lock/job 2>/dev/null)" = '+shellquote(id)+' ]; then rm -f /var/run/bettbox-service.lock/job; rmdir /var/run/bettbox-service.lock 2>/dev/null || true; fi':'';
 	let subscription = kind in ['profile-merge', 'profile-update', 'profile-regenerate'];
-	let limit=kind=='package'?2400:kind=='core' || kind=='profile-update'?1200:service || subscription?600:kind=='warp-register'?60:kind=='node-test'?30:160;
+	let limit=kind=='package'?2400:kind=='core' || kind=='profile-update'?1200:service || subscription?600:kind=='warp-register'?60:kind=='script-dryrun'?45:kind=='node-test'?30:160;
 	if(kind=='package'){
 		let worker=readfile('/usr/libexec/bettbox/diagnostic.uc');
 		let cleanup='';
@@ -254,7 +257,7 @@ function create_job(kind, args, upload) {
 		return {ok:true,id:id,timeout_ms:2430000,reconnect:true};
 	}
 	// A diagnostic file-size limit must not be inherited by config/Geo/node writers.
-	let filelimit=service || subscription || kind=='warp-register' ? '' : 'ulimit -f 2048; ';
+	let filelimit=service || subscription || kind=='warp-register' || kind=='script-dryrun' ? '' : 'ulimit -f 2048; ';
 	let cmd='(umask 077; '+filelimit+'timeout '+limit+' ucode /usr/libexec/bettbox/diagnostic.uc '+shellquote(dir)+' > '+shellquote(dir+'/output')+' 2>&1; echo $? > '+shellquote(dir+'/code')+'; '+(unlock||':')+') </dev/null >/dev/null 2>&1 &';
 	if(system(cmd)!=0)return {ok:false,error:'could not start diagnostic'};
 	return {ok:true,id:id,timeout_ms:(limit+30)*1000};
@@ -556,6 +559,47 @@ return {
 					return { ok: true, options: json(out) };
 				} catch (e) {
 					return { error: 'options parse failed' };
+				}
+			}
+		},
+		script_dry_run: {
+			args: { content: '', sid: '' },
+			call: function(request) {
+				let content = request.args.content ?? '', sid = request.args.sid ?? '';
+				if (type(content) != 'string' || !length(trim(content)) || length(content) > 524288)
+					return { ok: false, error: '脚本内容必须为 1 B 至 512 KB' };
+				if (length(sid) && !valid_sid(sid))
+					return { ok: false, error: '无效的订阅 ID' };
+				return create_job('script-dryrun', length(sid) ? [sid] : [], null, content);
+			}
+		},
+		script_history: {
+			args: { name: '', rev: '' },
+			call: function(request) {
+				if (!valid_script_name(request.args.name))
+					return { ok: false, error: '脚本名称无效' };
+				try {
+					let rev = request.args.rev ?? '';
+					if (length(rev)) {
+						if (!valid_script_rev(rev)) return { ok: false, error: '无效的历史版本标识' };
+						return { ok: true, entry: read_script_history(request.args.name, rev) };
+					}
+					return { ok: true, history: list_script_history(request.args.name) };
+				} catch (e) {
+					return { ok: false, error: '' + e };
+				}
+			}
+		},
+		script_restore: {
+			args: { name: '', rev: '' },
+			call: function(request) {
+				if (!valid_script_name(request.args.name) || !valid_script_rev(request.args.rev))
+					return { ok: false, error: '无效的脚本名称或版本标识' };
+				try {
+					let info = restore_script_history(request.args.name, request.args.rev);
+					return { ok: true, script: info };
+				} catch (e) {
+					return { ok: false, error: '' + e };
 				}
 			}
 		},

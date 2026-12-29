@@ -141,7 +141,7 @@ const regionDefinitions = [
 const rateRegionDefinitions = [
   {
     name: '低倍率节点',
-    regex: /^(?!.*(?:剩|期)).*(?:(?<![\d.])0(?:\.[0-5]|[*×✕✖⨯⨉倍]|x(?![A-Za-z])))|(?:(?:[*×✕✖⨯⨉]|(?<![A-Za-z])x)0(?:\.[0-5]\d*)?(?![\d.]))|^(?!.*(?:客户端|软件)).*下载|低倍|免费|(?<![A-Za-z])free(?![A-Za-z])/i,
+    regex: /^(?!.*(?:剩|期)).*(?:(?<![\d.])0(?:\.[0-5]|[*×✕✖⨯⨉倍]|x(?![A-Za-z])))|(?:(?:[*×✕✖⨯⨉]|(?<![A-Za-z])x)0(?:\.[0-5]\d*)?(?![\d.]))|低倍|免费|(?<![A-Za-z])free(?![A-Za-z])/i,
     icon: `${iconBaseUrl}common/Available.svg`,
     rate: true,
   },
@@ -285,7 +285,7 @@ const urlTestBaseOption = {
   interval: 600,
   lazy: true,
   tolerance: 50,
-  'exclude-type': 'DIRECT',
+  'exclude-type': 'direct',
   icon: `${iconBaseUrl}common/Auto.svg`,
   hidden: true,
 };
@@ -422,44 +422,55 @@ Compatible_With_Bettbox.nodeRegions = Object.fromEntries(
 );
 
 /**
- * 标准化节点名称：补全地区国旗、折叠多余空格
+ * 标准化节点名称：剥离零宽/不可见字符、补全地区国旗、折叠多余空格
  */
 const flagRegex = /\p{RGI_Emoji_Flag_Sequence}/v;
 function normalizeProxyName(name, matchedRegions) {
-  const flag = name.match(flagRegex)?.[0];
-  const nameWithoutFlag = (flag ? name.replace(flag, '') : name).replace(/\s+/g, ' ').trim();
+  const stripped = toMatchableName(name);
+  const flag = stripped.match(flagRegex)?.[0];
+  const nameWithoutFlag = (flag ? stripped.replace(flag, '') : stripped).replace(/\s+/g, ' ').trim();
   const regionFlag = flag || matchedRegions.find((region) => region.flag)?.flag;
   if (!regionFlag) return nameWithoutFlag;
   return nameWithoutFlag ? `${regionFlag} ${nameWithoutFlag}` : regionFlag;
 }
 
 /**
- * 解析 dialer-proxy 目标：跟随节点重命名，单成员策略组展开为其成员，无法确定唯一节点时返回 null
+ * 解析 dialer-proxy 目标：去除首尾空白、跟随节点重命名，单成员策略组展开为其成员，无法确定唯一节点时返回 null
  */
 function resolveDialerTarget(target, renameMap, proxyNames, singleMembers) {
   const seen = new Set();
   let current = target;
-  while (current != null && !seen.has(current)) {
-    seen.add(current);
+  while (current != null) {
+    const trimmed = typeof current === 'string' ? current.trim() : '';
+    if (!trimmed || seen.has(trimmed)) return null;
+    seen.add(trimmed);
     if (renameMap.has(current)) return renameMap.get(current);
-    if (proxyNames.has(current)) return current;
-    current = singleMembers.get(current);
+    if (renameMap.has(trimmed)) return renameMap.get(trimmed);
+    if (proxyNames.has(trimmed)) return trimmed;
+    current = singleMembers.get(current) ?? singleMembers.get(trimmed);
   }
   return null;
 }
 
 /**
- * 修复 dialer-proxy 引用：目标无法解析时返回 null，由调用方剔除该节点，避免中转失效后直连
+ * 修复 dialer-proxy 引用：空白值移除该字段；目标无法解析或指向自身时返回 null，由调用方剔除该节点，避免中转失效后直连
  */
 function fixDialerProxy(proxy, renameMap, proxyNames, singleMembers) {
-  if (proxy['dialer-proxy'] == null || proxy['dialer-proxy'] === '') return proxy;
-  const target = resolveDialerTarget(String(proxy['dialer-proxy']), renameMap, proxyNames, singleMembers);
-  if (target === null) return null;
-  return target === proxy['dialer-proxy'] ? proxy : { ...proxy, 'dialer-proxy': target };
+  const raw = proxy['dialer-proxy'];
+  if (raw == null) return proxy;
+  const rawText = typeof raw === 'string' ? raw : String(raw);
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    const { 'dialer-proxy': _, ...rest } = proxy;
+    return rest;
+  }
+  const target = resolveDialerTarget(rawText, renameMap, proxyNames, singleMembers);
+  if (target === null || target === proxy.name) return null;
+  return target === raw ? proxy : { ...proxy, 'dialer-proxy': target };
 }
 
 /**
- * 过滤并标准化节点：剔除内置与信息节点、按配置过滤、去重并修复 dialer-proxy，无节点时抛错
+ * 过滤并标准化节点：剔除无效、内置与信息节点、按配置过滤、去重并修复 dialer-proxy，无节点时抛错
  */
 function filterAndNormalizeProxies(config) {
   regionMatchCache.clear();
@@ -482,10 +493,11 @@ function filterAndNormalizeProxies(config) {
   const proxies = [];
 
   for (const proxy of Array.isArray(config.proxies) ? config.proxies : []) {
-    if (!proxy || typeof proxy !== 'object' || proxy.name == null) continue;
-    const type = String(proxy.type ?? '').toLowerCase();
+    if (!proxy || typeof proxy !== 'object' || proxy.name == null || typeof proxy.name === 'object') continue;
     const rawName = String(proxy.name);
-    if (type === 'direct' || type === 'reject' || type === 'rematch' || rawNames.has(rawName)) continue;
+    if (!rawName.trim() || rawNames.has(rawName)) continue;
+    const type = String(proxy.type ?? '').trim().toLowerCase();
+    if (type === 'direct' || type === 'reject' || type === 'rematch' || type === 'dns') continue;
 
     const matchableName = toMatchableName(rawName);
     if (lowRateRegex?.test(matchableName) || highRateRegex?.test(matchableName)) continue;
@@ -522,21 +534,31 @@ function filterAndNormalizeProxies(config) {
   }
 
   let filteredProxies = proxies;
-  if (proxies.some((proxy) => proxy['dialer-proxy'] != null && proxy['dialer-proxy'] !== '')) {
+  if (proxies.some((proxy) => proxy['dialer-proxy'] != null)) {
     const singleMembers = new Map(
       (Array.isArray(config['proxy-groups']) ? config['proxy-groups'] : [])
         .filter((group) => group && group.name != null && Array.isArray(group.proxies))
-        .map((group) => [String(group.name), group.proxies.length === 1 ? String(group.proxies[0]) : null]),
+        .map((group) => [
+          String(group.name).trim(),
+          group.proxies.length === 1 && group.proxies[0] != null ? String(group.proxies[0]).trim() : null,
+        ]),
     );
     filteredProxies = proxies
       .map((proxy) => fixDialerProxy(proxy, renameMap, proxyNames, singleMembers))
       .filter(Boolean);
-    for (; ;) {
-      const names = new Set(filteredProxies.map((proxy) => proxy.name));
-      const next = filteredProxies.filter((proxy) => !proxy['dialer-proxy'] || names.has(proxy['dialer-proxy']));
-      if (next.length === filteredProxies.length) break;
-      filteredProxies = next;
-    }
+    const byName = new Map(filteredProxies.map((proxy) => [proxy.name, proxy]));
+    filteredProxies = filteredProxies.filter((proxy) => {
+      const visited = new Set([proxy.name]);
+      let dep = proxy['dialer-proxy'];
+      while (dep) {
+        if (visited.has(dep)) return false;
+        const nextProxy = byName.get(dep);
+        if (!nextProxy) return false;
+        visited.add(dep);
+        dep = nextProxy['dialer-proxy'];
+      }
+      return true;
+    });
   }
 
   if (!filteredProxies.length) {
@@ -942,6 +964,90 @@ function matchDomainPattern(pattern, domain) {
   return false;
 }
 
+function parseIpv4Octets(addr) {
+  const parts = addr.split('.');
+  if (parts.length !== 4) return null;
+  const octets = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (n > 255) return null;
+    octets.push(n);
+  }
+  return octets;
+}
+
+function parseIpv6Groups(raw) {
+  let addr = raw.toLowerCase();
+  const zone = addr.indexOf('%');
+  if (zone !== -1) {
+    if (zone === addr.length - 1) return null;
+    addr = addr.slice(0, zone);
+  }
+  const lastColon = addr.lastIndexOf(':');
+  if (lastColon === -1) return null;
+  const tail = addr.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const octets = parseIpv4Octets(tail);
+    if (!octets) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    addr = `${addr.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = addr.split('::');
+  if (halves.length > 2) return null;
+  const parseSide = (side) => {
+    if (!side) return [];
+    const nums = [];
+    for (const p of side.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/.test(p)) return null;
+      nums.push(parseInt(p, 16));
+    }
+    return nums;
+  };
+  const left = parseSide(halves[0]);
+  if (!left) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(halves[1]);
+  if (!right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isLocalDnsHost(host) {
+  const h = host.toLowerCase();
+  if (h === 'localhost') return true;
+  const v4 = parseIpv4Octets(h);
+  if (v4) return v4[0] === 127 || (v4[0] === 0 && v4[1] === 0 && v4[2] === 0 && v4[3] === 0);
+  const v6 = parseIpv6Groups(h);
+  if (!v6) return false;
+  if (v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0) {
+    if (v6[5] === 0 && v6[6] === 0 && (v6[7] === 0 || v6[7] === 1)) return true;
+    if (v6[5] === 0xffff && ((v6[6] >> 8) === 127 || (v6[6] === 0 && v6[7] === 0))) return true;
+  }
+  return false;
+}
+
+function isLocalDnsEntry(entry) {
+  let text = String(entry ?? '').trim().toLowerCase();
+  if (!text) return true;
+  text = text.split('#')[0].trim();
+  if (!text || /^system(?::\/\/)?(?:[/?].*)?$/.test(text)) return true;
+  text = text.replace(/^[a-z0-9+.-]+:\/\//, '');
+  text = text.split(/[/?]/)[0];
+  let host;
+  if (text.startsWith('[')) {
+    const end = text.indexOf(']');
+    if (end < 2) return false;
+    host = text.slice(1, end);
+  } else {
+    const parts = text.split(':');
+    host = parts.length > 2 ? text : parts[0];
+  }
+  return isLocalDnsHost(host);
+}
+
 function fallbackNodeDns(config, filteredProxies) {
   const proxyDomains = [
     ...new Set(
@@ -960,9 +1066,9 @@ function fallbackNodeDns(config, filteredProxies) {
   })) {
     if (!matchesAnyProxy(pattern) || value == null) continue;
     const cleaned = Array.isArray(value)
-      ? value.map((v) => String(v).split('#')[0].trim()).filter((v) => v && !/^(?:127\.|0\.0\.0\.0|localhost|\[?::1?\]?)/i.test(v))
+      ? value.map((v) => String(v).split('#')[0].trim()).filter((v) => v && !isLocalDnsEntry(v))
       : String(value).split('#')[0].trim();
-    if (Array.isArray(cleaned) ? cleaned.length > 0 : cleaned && !/^(?:127\.|0\.0\.0\.0|localhost|\[?::1?\]?)/i.test(cleaned)) {
+    if (Array.isArray(cleaned) ? cleaned.length > 0 : cleaned && !isLocalDnsEntry(cleaned)) {
       policy[pattern] = cleaned;
     }
   }

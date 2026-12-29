@@ -149,6 +149,25 @@ bettbox_network_settings() {
 	[ -z "$value" ] || printf 'device_macs=%s\n' "$value"
 }
 
+bettbox_mark_watchdog_degraded() {
+	local reason=$1
+	[ -f "$RUN_DIR/watchdog-state.json" ] || return 0
+	ucode -e '
+		import { chmod, readfile, rename, unlink, writefile } from "fs";
+		let path = ARGV[0], reason = ARGV[1] ?? "自动恢复启动失败，已保持局域网直连";
+		let cur = null;
+		try { cur = json(readfile(path)); } catch (e) {}
+		if (type(cur) != "object" || cur.state != "recovering") exit(0);
+		cur.state = "degraded_direct";
+		cur.reason = reason;
+		cur.since = time();
+		let tmp = path + ".tmp";
+		if (writefile(tmp, sprintf("%J\n", cur)) != null && chmod(tmp, 0600) && rename(tmp, path)) exit(0);
+		unlink(tmp);
+		exit(1);
+	' "$RUN_DIR/watchdog-state.json" "$reason" >/dev/null 2>&1 || true
+}
+
 service_started() {
 	[ "$BETTBOX_START_REQUESTED" = 1 ] || return "${BETTBOX_START_FAILED:-0}"
 	local deadline ready=0
@@ -164,6 +183,7 @@ service_started() {
 		(umask 077; ucode -e 'import { save_snapshot_file } from "/usr/libexec/bettbox/uci-snapshot.uc"; exit(save_snapshot_file(ARGV[0]) ? 0 : 1);' "$RUN_DIR/last-good-uci.json") ||
 			logger -t "$NAME" "failed to save runtime UCI rollback snapshot"
 		touch "$RUN_DIR/ready"
+		rm -f "$RUN_DIR/watchdog-state.json"
 		if [ -f "$RUN_DIR/flush-fakeip" ]; then
 			api_call POST /cache/fakeip/flush '' >/dev/null 2>&1 || true
 			rm -f "$RUN_DIR/flush-fakeip"
@@ -173,6 +193,7 @@ service_started() {
 	fi
 	logger -t "$NAME" "startup readiness or network takeover failed; releasing takeover"
 	printf '%s\n' 'startup readiness or network takeover failed; releasing takeover' >&2
+	bettbox_mark_watchdog_degraded '自动恢复启动失败，已保持局域网直连'
 	if bettbox_release_network; then
 		procd_kill "$NAME"
 	else
@@ -183,6 +204,9 @@ service_started() {
 
 stop_service() {
 	/usr/libexec/bettbox/cron.sh remove >/dev/null 2>&1 || true
+	if [ "$BETTBOX_WATCHDOG_RESTART" != 1 ]; then
+		rm -f "$RUN_DIR/watchdog-state.json" "$RUN_DIR/watchdog-restarts"
+	fi
 	# rc.common calls this BEFORE procd_kill. Do not kill the DNS provider if
 	# restoring the normal resolver failed; leave it available for a retry.
 	if ! bettbox_release_network; then
@@ -226,6 +250,9 @@ restart() {
 	}
 	procd_lock
 	mkdir -p "$RUN_DIR"
+	if [ "$BETTBOX_WATCHDOG_RESTART" != 1 ]; then
+		rm -f "$RUN_DIR/watchdog-state.json" "$RUN_DIR/watchdog-restarts"
+	fi
 	local previous='' rc compatible=0
 	if [ -f "$RUN_DIR/config.yaml" ]; then
 		previous=$(mktemp "$RUN_DIR/previous.XXXXXX") || return 1
@@ -243,6 +270,7 @@ restart() {
 	if ! bettbox_render_config; then
 		rm -f "$previous"
 		logger -t "$NAME" "new config rejected; current core left running"
+		[ "$BETTBOX_WATCHDOG_RESTART" != 1 ] || bettbox_mark_watchdog_degraded '配置渲染失败导致自动恢复中止，已保持局域网直连'
 		return 1
 	fi
 	BETTBOX_CONFIG_PREPARED=1

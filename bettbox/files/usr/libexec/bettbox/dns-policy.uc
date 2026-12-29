@@ -104,6 +104,65 @@ function dns_values(value, path) {
 	die(path + ': 请配置至少一个 DNS 上游\n');
 }
 
+function parse_ipv4_octets(addr) {
+	if (type(addr) != 'string') return null;
+	let parts = split(addr, '.');
+	if (length(parts) != 4) return null;
+	let octets = [];
+	for (let part in parts) {
+		if (!match(part, /^(0|[1-9][0-9]{0,2})$/)) return null;
+		let n = int(part);
+		if (n > 255) return null;
+		push(octets, n);
+	}
+	return octets;
+}
+
+function parse_ipv6_groups(raw) {
+	if (type(raw) != 'string') return null;
+	let addr = lc(raw);
+	let zone = index(addr, '%');
+	if (zone >= 0) {
+		if (zone == length(addr) - 1) return null;
+		addr = substr(addr, 0, zone);
+	}
+	if (index(addr, ':') < 0) return null;
+	let colon_parts = split(addr, ':');
+	let tail = colon_parts[length(colon_parts) - 1];
+	if (index(tail, '.') >= 0) {
+		let octets = parse_ipv4_octets(tail);
+		if (octets == null) return null;
+		let prefix = substr(addr, 0, length(addr) - length(tail));
+		addr = prefix + sprintf('%x:%x', (octets[0] * 256) + octets[1], (octets[2] * 256) + octets[3]);
+	}
+	let parse_side = (side) => {
+		if (!length(side)) return [];
+		let out = [];
+		for (let p in split(side, ':')) {
+			if (!match(p, /^[0-9a-f]{1,4}$/)) return null;
+			push(out, hex(p));
+		}
+		return out;
+	};
+	let dcolon = index(addr, '::');
+	if (dcolon >= 0) {
+		let right_str = substr(addr, dcolon + 2);
+		if (index(right_str, '::') >= 0) return null;
+		let left = parse_side(substr(addr, 0, dcolon));
+		let right = parse_side(right_str);
+		if (left == null || right == null) return null;
+		let missing = 8 - length(left) - length(right);
+		if (missing < 1) return null;
+		let groups = [];
+		for (let n in left) push(groups, n);
+		for (let i = 0; i < missing; i++) push(groups, 0);
+		for (let n in right) push(groups, n);
+		return groups;
+	}
+	let groups = parse_side(addr);
+	return (groups != null && length(groups) == 8) ? groups : null;
+}
+
 function dns_endpoint(value) {
 	let text = lc(trim(value));
 	let scheme = match(text, /^([a-z0-9+]+):\/\//);
@@ -125,15 +184,41 @@ function dns_endpoint(value) {
 		}
 	} else {
 		let parts = split(text, ':');
-		if (length(parts) > 2 || !length(parts[0])) return null;
-		host = parts[0];
-		if (length(parts) == 2) port = parts[1];
+		if (length(parts) > 2) {
+			if (parse_ipv6_groups(text) == null) return null;
+			host = text;
+		} else {
+			if (!length(parts[0])) return null;
+			host = parts[0];
+			if (length(parts) == 2) port = parts[1];
+		}
 	}
 	return match(port, /^[0-9]+$/) ? { host: host, port: int(port) } : null;
 }
 
 function dns_local(host) {
-	return host in ['localhost', '::1', '::', '0.0.0.0'] || match(host, /^127\.[0-9]+\.[0-9]+\.[0-9]+$/) != null;
+	if (type(host) != 'string') return false;
+	let h = lc(host);
+	if (h == 'localhost') return true;
+	let v4 = parse_ipv4_octets(h);
+	if (v4 != null) return v4[0] == 127 || (v4[0] == 0 && v4[1] == 0 && v4[2] == 0 && v4[3] == 0);
+	let v6 = parse_ipv6_groups(h);
+	if (v6 == null) return false;
+	if (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0) {
+		if (v6[5] == 0 && v6[6] == 0 && (v6[7] == 0 || v6[7] == 1)) return true;
+		if (v6[5] == 0xffff && ((v6[6] >> 8) == 127 || (v6[6] == 0 && v6[7] == 0))) return true;
+	}
+	return false;
+}
+
+function dns_wildcard(host) {
+	if (type(host) != 'string') return false;
+	let h = lc(host);
+	if (h == '0.0.0.0' || h == '::') return true;
+	let v6 = parse_ipv6_groups(h);
+	if (v6 == null) return false;
+	return v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 &&
+		v6[6] == 0 && v6[7] == 0 && (v6[5] == 0 || v6[5] == 0xffff);
 }
 
 function dns_match(key, domain) {
@@ -218,7 +303,7 @@ export function check_dns(config, forwards_dnsmasq) {
 			for (let value in dns_values(dns[key][domain], path)) push(entries, { path: path, value: value });
 		}
 	}
-	let wildcard = listener.host in ['0.0.0.0', '::'];
+	let wildcard = dns_wildcard(listener.host);
 	for (let entry in entries) {
 		let target = dns_endpoint(entry.value);
 		if (target && target.port == listener.port &&

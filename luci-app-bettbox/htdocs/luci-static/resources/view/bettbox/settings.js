@@ -13,10 +13,12 @@ var SCHEMA = [
 	{ category: 'general', section: 'config', icon: 'settings', title: _('基础与守护'), opts: [
 		{ opt: 'log_level', kind: 'list', label: _('日志级别'), list: [ ['silent'], ['error'], ['warning'], ['info'], ['debug'] ] },
 		{ opt: 'watchdog_interval', kind: 'value', label: _('看门狗间隔 (秒)') },
+		{ opt: 'watchdog_max_restarts', kind: 'value', label: _('5 分钟最大自愈次数'), ph: '3（1–10）' },
 		{ opt: 'health_interval', kind: 'value', label: _('网络检测间隔 (秒)'), ph: '300；0 关闭定期检测' },
 		{ opt: 'traffic_retention', kind: 'list', label: _('流量记录保留'), list: [ ['7', _('7 天')], ['14', _('14 天')], ['30', _('30 天')], ['90', _('90 天')], ['180', _('180 天')], ['365', _('365 天')] ], ph: '7' },
 		{ opt: 'ipv6', kind: 'flag', label: _('IPv6') },
 		{ opt: 'watchdog', kind: 'flag', label: _('看门狗'), sub: _('健康检查失败自动重启内核') },
+		{ opt: 'watchdog_fail_open', kind: 'flag', def: '1', label: _('崩溃自动回退直连'), sub: _('核心持续异常时立即撤除透明代理与 DNS 劫持，防止局域网断网') },
 		{ opt: 'traffic_history', kind: 'flag', label: _('记录历史流量') },
 		{ opt: 'delay_history', kind: 'flag', def: '1', label: _('记录延迟历史'), sub: _('本地保留节点测速样本以计算可用率、中位延迟与健康度评分') },
 		{ opt: 'smart_pick', kind: 'flag', def: '0', label: _('智能接管自动选择'), sub: _('基于健康度评分接管内核 url-test 自动切换（需开启延迟历史）') },

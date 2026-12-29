@@ -16,6 +16,7 @@ var updateRPC = rpc.declare({ object: 'bettbox', method: 'update_profile', param
 var addRPC = rpc.declare({ object: 'bettbox', method: 'add_profile', params: ['url','label'] });
 var importRPC = rpc.declare({ object: 'bettbox', method: 'import_profile', params: ['content','label'] });
 var mergeRPC = rpc.declare({ object: 'bettbox', method: 'merge_profile', params: ['action','sid','label','members','script'] });
+var deleteRPC = rpc.declare({ object: 'bettbox', method: 'del_profile', params: ['sid'] });
 var commitRPC = rpc.declare({ object: 'uci', method: 'commit', params: ['config'] });
 var applyRPC = rpc.declare({ object: 'bettbox', method: 'apply' });
 
@@ -28,7 +29,7 @@ function load(fresh) {
 	});
 }
 function mount() {
-	[['bettbox-subscriptions-css','subscriptions.css','20261226-3'],['bettbox-scripts-css','scripts.css','20261202-2']].forEach(function(item) {
+	[['bettbox-subscriptions-css','subscriptions.css','20261226-3'],['bettbox-scripts-css','scripts.css','20261228-1']].forEach(function(item) {
 		if (!document.getElementById(item[0])) document.head.appendChild(E('link', { id: item[0], rel: 'stylesheet', href: L.resource('bettbox/' + item[1]) + '?v=' + item[2] }));
 	});
 }
@@ -83,8 +84,8 @@ return baseclass.extend({
 		var panel = E('div', { id: 'bettbox-subscription-panel', role: 'tabpanel' }), tabs = E('div', { 'class': 'hub-tabs', role: 'tablist', 'aria-label': '订阅管理分区' });
 		var summary = E('span', { 'class': 'hub-section-summary' }), notice = E('div', { 'class': 'hub-live-note', role: 'status' });
 		var buttons = {}, manager = null, nodeManager = null, pubManager = null, refreshing = null, busy = false, root, actions;
-		function edit(p, script, tab, focus) { return Editor.open({ profile: p, scripts: scripts, active: p.id === active, tab: tab || (script ? 'routing' : 'basic'), script: script, focus: focus, onSaved: refresh }); }
-		function scriptSettings(p) { return Editor.open({ profile: p, scripts: scripts, active: p.id === active, tab: 'routing', onSaved: refresh }); }
+		function edit(p, script, tab, focus) { return Editor.open({ profile: p, profiles: profiles, scripts: scripts, active: p.id === active, tab: tab || (script ? 'routing' : 'basic'), script: script, focus: focus, onSaved: refresh }); }
+		function scriptSettings(p) { return Editor.open({ profile: p, profiles: profiles, scripts: scripts, active: p.id === active, tab: 'routing', onSaved: refresh }); }
 		function createManager() {
 			if (manager) manager.dispose();
 			manager = Scripts.create({ scripts: scripts, profiles: profiles, notice: notice, onChanged: refresh, onConfigure: function(p, script) { if (script) edit(p, script); else scriptSettings(p); } });
@@ -111,6 +112,38 @@ return baseclass.extend({
 					notice.textContent = report && report.failed ? '合并完成，跳过 ' + report.failed + ' 个无法处理的成员' : '订阅已更新';
 				});
 			}).catch(function(err) { notice.textContent = '更新失败：' + err.message; }).finally(function() { busy = false; draw(); });
+		}
+		function mergeDependents(id) {
+			return profiles.filter(function(item) {
+				return item && item.id !== id && Array.isArray(item.merge_members) && item.merge_members.indexOf(id) >= 0;
+			}).map(function(item) {
+				return item.label || item.id;
+			});
+		}
+		function removeProfile(p) {
+			if (busy) return;
+			var title = p.label || p.id;
+			if (p.id === active) {
+				UI.error('当前正在使用“' + title + '”，请先选用其他订阅后再删除');
+				return;
+			}
+			var usedBy = mergeDependents(p.id);
+			if (usedBy.length) {
+				UI.error('“' + title + '”正被合并订阅「' + usedBy.join('、') + '」引用，请先删除对应合并订阅或移出成员后再删除');
+				return;
+			}
+			return H.confirm('删除订阅', '确定删除“' + title + '”？此操作不可撤销。', '删除订阅', true).then(function(yes) {
+				if (!yes || busy) return;
+				busy = true; notice.textContent = '正在删除订阅…'; draw();
+				return deleteRPC(p.id).then(UI.checked).then(refresh).then(function() {
+					notice.textContent = '已删除订阅“' + title + '”';
+				}).catch(function(err) {
+					notice.textContent = '删除失败：' + err.message;
+					UI.error(err);
+				}).finally(function() {
+					busy = false; draw();
+				});
+			});
 		}
 		function choose(p) {
 			if (busy || p.id === active) return;
@@ -270,6 +303,12 @@ return baseclass.extend({
 			var editBtn = UI.button('编辑', function() { edit(p); }, '', 'edit');
 			editBtn.disabled = busy;
 			btns.push(editBtn);
+			var usedBy = mergeDependents(p.id);
+			var delBtn = UI.button('删除', function() { return removeProfile(p); }, 'danger', 'close');
+			delBtn.disabled = busy;
+			if (current) delBtn.title = '当前正在使用此订阅，请先选用其他订阅后再删除';
+			else if (usedBy.length) delBtn.title = '正被合并订阅「' + usedBy.join('、') + '」引用，请先解除引用后再删除';
+			btns.push(delBtn);
 
 			return E('article', { 'class': 'panel hub-profile' + (current ? ' current' : ''), 'data-profile-id': p.id }, [
 				E('div', { 'class': 'hub-card-top' }, [

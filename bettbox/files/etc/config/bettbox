@@ -43,9 +43,11 @@ config core 'config'
 	option geox_mmdb ''
 	option geox_geosite ''
 	option geox_asn ''
-	# watchdog: procd respawn + controller health check
+	# watchdog: procd respawn + controller health check + fail-open direct fallback
 	option watchdog '1'
 	option watchdog_interval '30'
+	option watchdog_fail_open '1'
+	option watchdog_max_restarts '3'
 	option traffic_retention '7'
 	# full read-only DNS/HTTP checks; 0 disables periodic checks, manual remains available
 	option health_interval '300'

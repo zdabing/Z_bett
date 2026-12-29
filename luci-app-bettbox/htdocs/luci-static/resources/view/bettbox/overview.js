@@ -5,6 +5,7 @@
 'require ui';
 'require bettbox.core as Core';
 'require bettbox.ui as UI';
+'require bettbox.overview-insights as Insights';
 
 var callStatus=rpc.declare({object:'bettbox',method:'get_status'});
 var callNetwork=rpc.declare({object:'bettbox',method:'get_network'});
@@ -76,7 +77,7 @@ function traffic(upload,download,available){
 return view.extend({
 	load:function(){return Promise.all([callStatus(),callNetwork(),uci.load('bettbox'),callProfiles().catch(function(){return null;})]);},
 	render:function(data){
-		var st=data[0]||{},net=data[1]||{},profiles=(data[3]&&data[3].profiles)||[],last=null,busy=false,lastStatus=0,lastProxy=0,servicePending='',serviceTarget=null,serviceGeneration=0,refreshSequence=0;
+		var st=data[0]||{},net=data[1]||{},profiles=(data[3]&&data[3].profiles)||[],last=null,busy=false,lastStatus=0,lastProxy=0,latestProxies=null,servicePending='',serviceTarget=null,serviceGeneration=0,refreshSequence=0;
 		function switchOn(){return serviceTarget!==null?serviceTarget:!!st.running;}
 		var note=E('div',{'class':'bb-update-note','role':'status',hidden:true}),stateTag=UI.tag(st.running?'运行中':'已停止',st.running?'':'neutral'),serviceTitle=E('span',{},st.running?'Bettbox 正在运行':'Bettbox 已停止');
 		function setNote(text){note.textContent=text;note.hidden=!text;}
@@ -155,6 +156,7 @@ return view.extend({
 			var p=exitParts.proxy;
 			p.ip.textContent='未启用';p.ip.classList.add('network-unknown');delete p.ip.dataset.ip;
 			p.country.textContent='—';p.org.textContent='—';p.status.textContent='代理未运行';p.status.title='';
+			insights.setExitInfo('proxy',null);
 		}
 		function checkExit(via){
 			if(via==='proxy'&&servicePending)return Promise.resolve();
@@ -166,9 +168,12 @@ return view.extend({
 			var task=Promise.resolve().then(function(){return UI.job('exit',[via]);}).then(function(res){
 				if(!current())return;
 				var info=JSON.parse(res.text);if(!info.ip)throw new Error('未返回出口 IP');
+				var regionText=[info.country||info.country_code,info.region,info.city].filter(Boolean).join(' · ')||'地区未知';
+				var orgText=info.organization_name||info.organization||'运营商未知';
 				p.ip.textContent=info.ip;p.ip.classList.remove('network-unknown');p.ip.dataset.ip=info.ip;
-				p.country.textContent=[info.country||info.country_code,info.region,info.city].filter(Boolean).join(' · ')||'地区未知';
-				p.org.textContent=info.organization_name||info.organization||'运营商未知';p.status.textContent='更新于 '+new Date().toLocaleTimeString();
+				p.country.textContent=regionText;
+				p.org.textContent=orgText;p.status.textContent='更新于 '+new Date().toLocaleTimeString();
+				insights.setExitInfo(via,{ip:info.ip,region:regionText,org:orgText});
 			}).catch(function(err){
 				if(!current())return;
 				p.status.textContent='检测失败';if(!p.ip.dataset.ip)p.ip.textContent='查询失败';p.status.title=err.message;
@@ -245,7 +250,7 @@ return view.extend({
 				return new Promise(function(resolve){window.setTimeout(resolve,200);}).then(check);
 			});}return check();
 		}
-		function stoppedMetrics(){resetTrend();Object.keys(stats).forEach(function(k){stats[k].textContent='—';});trafficSlot.replaceChildren(traffic(0,0,false));setNote('');}
+		function stoppedMetrics(){resetTrend();latestProxies=null;Object.keys(stats).forEach(function(k){stats[k].textContent='—';});trafficSlot.replaceChildren(traffic(0,0,false));insights.update({status:st,net:net,proxies:null,connections:[]});setNote('');}
 		function refresh(){
 			if(servicePending||busy)return Promise.resolve();busy=true;
 			var generation=serviceGeneration,sequence=++refreshSequence;
@@ -255,17 +260,23 @@ return view.extend({
 				if(!s.running){stoppedMetrics();return;}
 				return Core.get('/connections').then(function(res){
 					if(!current())return;
-					var c=res.data||{},now=Date.now(),up=+c.uploadTotal||0,down=+c.downloadTotal||0;
+					var c=res.data||{},now=Date.now(),up=+c.uploadTotal||0,down=+c.downloadTotal||0,conns=c.connections||[];
 					updateSpeed(now,up,down);
-					stats.link.textContent=String((c.connections||[]).length);stats.chip.textContent=UI.bytes(st.memory_rss);trafficSlot.replaceChildren(traffic(up,down,true));setNote('');
+					stats.link.textContent=String(conns.length);stats.chip.textContent=UI.bytes(st.memory_rss);trafficSlot.replaceChildren(traffic(up,down,true));setNote('');
+					insights.update({status:st,net:net,proxies:latestProxies,connections:conns});
 					if(st.mode==='direct'){serviceExitText.textContent='直连 (Direct)';exitParts.proxy.node.textContent='直连 DIRECT';}
-					else if(now-lastProxy>30000){lastProxy=now;Core.get('/proxies').then(function(p){if(!current())return;var g=resolveProxyGroup(p.data&&p.data.proxies);if(g&&g.now){exitParts.proxy.node.textContent=g.now;serviceExitText.textContent=g.now;}else if(serviceExitText.textContent==='读取中…'){serviceExitText.textContent='规则分流';}}).catch(function(){if(serviceExitText.textContent==='读取中…')serviceExitText.textContent='—';});}
+					if(now-lastProxy>30000||!latestProxies){lastProxy=now;Core.get('/proxies').then(function(p){if(!current())return;latestProxies=p.data&&p.data.proxies||null;insights.update({status:st,net:net,proxies:latestProxies,connections:conns});if(st.mode==='direct')return;var g=resolveProxyGroup(latestProxies);if(g&&g.now){exitParts.proxy.node.textContent=g.now;serviceExitText.textContent=g.now;}else if(serviceExitText.textContent==='读取中…'){serviceExitText.textContent='规则分流';}}).catch(function(){if(serviceExitText.textContent==='读取中…')serviceExitText.textContent='—';});}
 				});
 			}).catch(function(err){
 				if(!current())return;
 				return refreshStatus().then(function(s){if(!current())return;if(!s.running)stoppedMetrics();else setNote('暂时无法更新统计，保留上次结果：'+err.message);},function(){if(current())setNote('暂时无法更新统计，保留上次结果：'+err.message);});
 			}).finally(function(){if(sequence===refreshSequence)busy=false;});
 		}
+		var insights=Insights.create({
+			onNavigateProxy:function(group){
+				UI.navigate('proxies',L.url('admin','services','bettbox','proxies')+(group?'?group='+encodeURIComponent(group):''),false);
+			}
+		});
 		var refreshBtn=UI.button('刷新',refresh,'small','refresh');
 		var serviceIcon=E('div',{'class':'service-icon bb-icon-badge '+(st.running?'bb-tint-green':'bb-tint-orange')},UI.icon('power'));
 		var service=E('section',{'class':'panel service'},[E('div',{'class':'service-main'},[serviceIcon,E('div',{},[E('div',{'class':'service-title'},[serviceTitle,stateTag]),meta])]),E('div',{'class':'service-actions'},[modes,E('div',{'class':'service-toggle'},[document.createTextNode('启动服务'),serviceSwitch]),refreshBtn])]);
@@ -274,18 +285,67 @@ return view.extend({
 			{num:2,title:'确认透明代理模式',desc:'默认 TUN 混合栈开箱即用，可在设置调整网口与 DNS。',state:'pending',action:UI.button('查看代理设置',function(){UI.navigate('settings',L.url('admin','services','bettbox','settings')+'?category=network',false);},'small','settings')},
 			{num:3,title:'启动核心服务',desc:'打开上方开关后即可自动接管局域网分流与测速。',state:st.running?'done':'pending'}
 		]);
-		var recoveryBanner=E('div',{'class':'bb-recovery-banner',role:'status',hidden:!(profiles.length&&!st.running)},[
-			E('div',{'class':'bb-recovery-copy'},[UI.tag('核心未运行','warning'),E('span',{},'当前已配置订阅，但代理核心未启动。可一键启动或前往诊断查看日志。')]),
+		var recoveryTag=UI.tag('核心未运行','warning');
+		var recoveryText=E('span',{},'当前已配置订阅，但代理核心未启动。可一键启动或前往诊断查看日志。');
+		var recoveryStartBtn=UI.button('立即启动',function(){
+			if(st.watchdog_state&&(st.watchdog_state.state==='degraded_direct'||st.watchdog_state.state==='recovering')){
+				if(servicePending)return Promise.resolve();
+				serviceGeneration++;refreshSequence++;busy=false;resetTrend();proxyGeneration++;
+				serviceTarget=true;servicePending='正在恢复代理…';setNote('');paintService();
+				return callService('restart').then(UI.operation).then(function(){return waitForService(true);}).catch(function(err){
+					serviceTarget=null;UI.error(err);return refreshStatus().catch(function(){paintService();});
+				}).finally(function(){
+					serviceTarget=null;servicePending='';paintService();refresh();
+					if(st.running){proxyGeneration++;checkExit('proxy');}
+				});
+			}
+			serviceSwitch.click();
+		},'primary small','power');
+		var recoveryBanner=E('div',{'class':'bb-recovery-banner',role:'status',hidden:true},[
+			E('div',{'class':'bb-recovery-copy'},[recoveryTag,recoveryText]),
 			E('div',{'class':'button-row'},[
-				UI.button('立即启动',function(){serviceSwitch.click();},'primary small','power'),
+				recoveryStartBtn,
 				UI.button('查看日志',function(){UI.navigate('toolbox',L.url('admin','services','bettbox','toolbox')+'?tool=logs',false);},'small','list')
 			])
 		]);
+		function paintRecovery(){
+			var wd=st&&st.watchdog_state;
+			recoveryBanner.classList.remove('is-danger');
+			if(wd&&wd.state==='degraded_direct'){
+				recoveryBanner.hidden=false;
+				recoveryBanner.classList.add('is-danger');
+				recoveryTag.textContent='已回退直连';
+				recoveryTag.className='tag warn';
+				var when=wd.since?('（'+new Date(wd.since*1000).toLocaleTimeString()+'）'):'';
+				var attempts=(wd.attempts!=null&&wd.max_attempts)?('已自动重试 '+wd.attempts+'/'+wd.max_attempts+' 次'):'';
+				recoveryText.textContent='核心多次异常，已自动撤除劫持并回退直连，局域网保持畅通。'+[attempts,wd.reason||''].filter(Boolean).join(' · ')+when;
+				recoveryStartBtn.querySelector('span').textContent='重置并拉起代理';
+				recoveryStartBtn.hidden=false;
+				return;
+			}
+			if(wd&&wd.state==='recovering'){
+				recoveryBanner.hidden=false;
+				recoveryTag.textContent='自动恢复中';
+				recoveryTag.className='tag warn';
+				var progress=(wd.attempts!=null&&wd.max_attempts)?('第 '+wd.attempts+'/'+wd.max_attempts+' 次'):'';
+				recoveryText.textContent='检测到核心异常，已临时回退直连并正在进行'+progress+'自动恢复…';
+				recoveryStartBtn.hidden=true;
+				return;
+			}
+			recoveryBanner.hidden=!(profiles.length&&!st.running);
+			recoveryTag.textContent='核心未运行';
+			recoveryTag.className='tag warn';
+			recoveryText.textContent='当前已配置订阅，但代理核心未启动。可一键启动或前往诊断查看日志。';
+			recoveryStartBtn.querySelector('span').textContent='立即启动';
+			recoveryStartBtn.hidden=false;
+		}
 		var origPaintService=paintService;
 		paintService=function(){
 			origPaintService();
-			recoveryBanner.hidden=!(profiles.length&&!st.running);
+			paintRecovery();
 		};
-		var root=UI.page('overview','概览',[],[service,onboardBanner,recoveryBanner,metrics,note,E('div',{'class':'net-grid overview-network'},[trafficPanel,networkPanel,lanPanel]),connectivity]);UI.poll(root,refresh,2);checkExits();refresh();return root;
+		paintRecovery();
+		insights.update({status:st,net:net,proxies:null,connections:[]});
+		var root=UI.page('overview','概览',[],[service,onboardBanner,recoveryBanner,metrics,note,insights.element,E('div',{'class':'net-grid overview-network'},[trafficPanel,networkPanel,lanPanel]),connectivity]);UI.poll(root,refresh,2);checkExits();refresh();return root;
 	},handleSaveApply:null,handleSave:null,handleReset:null
 });

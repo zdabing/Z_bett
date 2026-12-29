@@ -24,8 +24,8 @@ set_userinfo() {
 		function parse_num(v) {
 			let s = trim(v ?? "");
 			if (!match(s, /^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/)) return 0;
-			let n = int(double(s));
-			return n > 0 ? n : 0;
+			let n = match(s, /^[0-9]+$/) ? int(s) : int(+s);
+			return (type(n) == "int" && n > 0) ? n : 0;
 		}
 		function parse_http_date(raw) {
 			let s = trim(raw ?? "");
@@ -89,7 +89,11 @@ update_one() (
 	local url ua tmp hdr n normalized work mode skip_verify insecure_flag mp rc
 	case "$sid" in ''|*[!A-Za-z0-9_-]*) die 'invalid subscription id' ;; esac
 	url=$(uci_get "bettbox.$sid.url")
-	[ -n "$url" ] || { log "subscription $sid has no url"; return 1; }
+	[ -n "$url" ] || {
+		log "subscription $sid has no url"
+		echo '该订阅未设置订阅链接，请先在「编辑 → 基本信息」中填写' >&2
+		return 1
+	}
 
 	ua=$(uci_get "bettbox.$sid.user_agent")
 	[ -n "$ua" ] || ua="$DEFAULT_UA"
@@ -110,6 +114,7 @@ update_one() (
 		if ! cat "${url#file://}" > "$tmp" 2>/dev/null; then
 			rm -f "$tmp"
 			log "subscription $sid local profile unreadable: $url"
+			echo '无法读取本地订阅文件' >&2
 			return 1
 		fi
 		: > "$hdr"
@@ -157,8 +162,18 @@ update_one() (
 		local ident idf dec
 		ident=$(uci_get "bettbox.$sid.age_identity")
 		[ -n "$ident" ] || ident=$(uci_get bettbox.config.age_identity)
-		[ -n "$ident" ] || { rm -f "$tmp" "$hdr"; log "subscription $sid is age-encrypted but no age_identity configured"; return 1; }
-		command -v age >/dev/null || { rm -f "$tmp" "$hdr"; log "age not installed (apk add age)"; return 1; }
+		[ -n "$ident" ] || {
+			rm -f "$tmp" "$hdr"
+			log "subscription $sid is age-encrypted but no age_identity configured"
+			echo '订阅已使用 age 加密，请先配置 age 私钥' >&2
+			return 1
+		}
+		command -v age >/dev/null || {
+			rm -f "$tmp" "$hdr"
+			log "age not installed (apk add age)"
+			echo '订阅已使用 age 加密，但系统未安装 age 工具（apk add age）' >&2
+			return 1
+		}
 		idf="$work/agekey"
 		dec="$work/decrypted"
 		printf '%s\n' "$ident" > "$idf"
@@ -166,6 +181,7 @@ update_one() (
 		if ! age -d -i "$idf" -o "$dec" "$tmp"; then
 			rm -f "$idf" "$dec" "$tmp" "$hdr"
 			log "subscription $sid age decryption failed"
+			echo '订阅 age 解密失败，请检查私钥配置' >&2
 			return 1
 		fi
 		rm -f "$idf" "$tmp"
@@ -188,8 +204,8 @@ update_one() (
 	mv -f "$tmp" "$(profile_file "$sid")" || return 1
 	nc=$(count_profile_nodes "$(profile_file "$sid")")
 	set_userinfo "$sid" \
-		"$(grep -i '^subscription-userinfo:' "$hdr" | head -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r')" \
-		"$(grep -i '^date:' "$hdr" | head -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r')"
+		"$(grep -i '^subscription-userinfo:' "$hdr" | tail -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r')" \
+		"$(grep -i '^date:' "$hdr" | tail -1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r')"
 	rm -f "$hdr"
 	uci -q set "bettbox.$sid.node_count=$nc"
 	uci -q set "bettbox.$sid.last_update=$NOW"
@@ -197,7 +213,11 @@ update_one() (
 	log "subscription $sid updated"
 
 	if [ "$(uci_get bettbox.config.profile)" = "$sid" ] && [ "$(uci_get bettbox.config.enabled)" = "1" ]; then
-		/usr/libexec/bettbox/apply.sh live || { log "subscription $sid downloaded but live apply failed"; return 1; }
+		/usr/libexec/bettbox/apply.sh live || {
+			log "subscription $sid downloaded but live apply failed"
+			echo '订阅已下载，但热应用配置失败' >&2
+			return 1
+		}
 	fi
 	return 0
 )
@@ -205,18 +225,24 @@ update_one() (
 update() {
 	[ -n "$1" ] || die "usage: subscription.sh update <sid>"
 	case "$1" in *[!A-Za-z0-9_-]*) die 'invalid subscription id' ;; esac
-	local members member
+	local members member rc=0
 	members=$(uci_get "bettbox.$1.merge_members")
 	if [ -n "$members" ]; then
 		for member in $members; do
 			[ -n "$(uci_get "bettbox.$member.url")" ] || continue
 			update_one "$member" || log "merge member $member refresh failed; using saved profile"
 		done
-		sh /usr/libexec/bettbox/profile-merge.sh refresh "$1" ''
+		sh /usr/libexec/bettbox/profile-merge.sh refresh "$1" '' || rc=$?
 	else
-		update_one "$1" && refresh_merges "$1"
+		update_one "$1" || rc=$?
+		if [ "$rc" -eq 0 ]; then
+			refresh_merges "$1" || rc=$?
+		fi
 	fi
-	(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled >/dev/null 2>&1) &
+	if [ "$rc" -eq 0 ]; then
+		(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled </dev/null >/dev/null 2>&1) &
+	fi
+	return "$rc"
 }
 
 refresh_merges() {
@@ -235,12 +261,15 @@ refresh_merges() {
 
 update_all() {
 	local sid updated='' failed='' result=0
-	for sid in $(uci -q show bettbox | sed -n "s/^bettbox\.\([^.]*\)\.url=.*/\1/p"); do
+	for sid in $(uci -q show bettbox | sed -n "s/^bettbox\.\([A-Za-z0-9_-]*\)=subscription$/\1/p"); do
+		[ -n "$(uci_get "bettbox.$sid.url")" ] || continue
 		if update_one "$sid"; then updated="$updated $sid"; else failed="$failed $sid"; fi
 		sleep 2
 	done
-	refresh_merges "$updated" || result=1
-	(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled >/dev/null 2>&1) &
+	if [ -n "$updated" ]; then
+		refresh_merges "$updated" || result=1
+		(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled </dev/null >/dev/null 2>&1) &
+	fi
 	[ -z "$failed" ] || result=1
 	return "$result"
 }
@@ -259,8 +288,10 @@ cron() {
 			sleep 2
 		fi
 	done
-	refresh_merges "$updated" || result=1
-	(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled >/dev/null 2>&1) &
+	if [ -n "$updated" ]; then
+		refresh_merges "$updated" || result=1
+		(sh /usr/libexec/bettbox/sub-export.sh refresh-if-enabled </dev/null >/dev/null 2>&1) &
+	fi
 	[ -z "$failed" ] || result=1
 	return "$result"
 }

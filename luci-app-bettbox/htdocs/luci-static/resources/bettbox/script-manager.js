@@ -8,6 +8,9 @@ var getScript = rpc.declare({ object: 'bettbox', method: 'get_script', params: [
 var saveScript = rpc.declare({ object: 'bettbox', method: 'save_script', params: ['name', 'content', 'create_only'] });
 var delScript = rpc.declare({ object: 'bettbox', method: 'del_script', params: ['name'] });
 var scriptOptions = rpc.declare({ object: 'bettbox', method: 'script_options', params: ['name'] });
+var dryRunScript = rpc.declare({ object: 'bettbox', method: 'script_dry_run', params: ['content', 'sid'] });
+var scriptHistory = rpc.declare({ object: 'bettbox', method: 'script_history', params: ['name', 'rev'] });
+var restoreScript = rpc.declare({ object: 'bettbox', method: 'script_restore', params: ['name', 'rev'] });
 var importURL = rpc.declare({ object: 'bettbox', method: 'import_script_url', params: ['url', 'name'] });
 var setSource = rpc.declare({ object: 'bettbox', method: 'set_script_source', params: ['name', 'url'] });
 var checkScript = rpc.declare({ object: 'bettbox', method: 'script_check', params: ['name'] });
@@ -83,27 +86,194 @@ return baseclass.extend({
 				box = H.dialog('脚本更新', children, actions);
 			}).catch(function(err) { report('检查失败：' + err.message); }).finally(function() { busy[item.name] = false; if (!disposed) draw(); });
 		}
+		function formatDelta(n) {
+			if (!n) return '±0';
+			return n > 0 ? ('+' + n) : String(n);
+		}
+		function renderDryRunResult(container, res) {
+			container.hidden = false;
+			if (!res || res.ok !== true) {
+				container.className = 'bb-dryrun-result is-error';
+				container.replaceChildren(
+					E('div', { 'class': 'bb-dryrun-head' }, [UI.tag('预检失败', 'warn')]),
+					E('pre', { 'class': 'bb-dryrun-error mono' }, (res && res.error) || '沙箱试运行失败')
+				);
+				return;
+			}
+			var meta = [
+				E('span', { 'class': 'small muted' }, '基线：' + (res.profile_label || '示例配置') + (res.sample_fallback ? '（示例）' : '')),
+				E('span', { 'class': 'small muted mono' }, (res.duration_ms || 0) + ' ms')
+			];
+			if (res.options_count != null) meta.push(E('span', { 'class': 'small muted' }, '开关 ' + res.options_count + ' 项'));
+			if (!res.passed) {
+				container.className = 'bb-dryrun-result is-error';
+				container.replaceChildren(
+					E('div', { 'class': 'bb-dryrun-head' }, [UI.tag('执行报错', 'warn')].concat(meta)),
+					E('pre', { 'class': 'bb-dryrun-error mono' }, res.error || '脚本执行出错')
+				);
+				return;
+			}
+			var s = res.summary || {};
+			var warnings = Array.isArray(res.warnings) ? res.warnings : [];
+			container.className = 'bb-dryrun-result ' + (warnings.length ? 'is-warn' : 'is-pass');
+			function kpi(label, d) {
+				d = d || {};
+				var delta = Number(d.delta) || 0;
+				var cls = delta > 0 ? 'is-up' : (delta < 0 ? 'is-down' : '');
+				return E('div', { 'class': 'bb-dryrun-kpi' }, [
+					E('span', { 'class': 'bb-dryrun-kpi-label' }, label),
+					E('strong', { 'class': 'mono' }, (d.before != null ? d.before : '—') + ' → ' + (d.after != null ? d.after : '—')),
+					E('small', { 'class': 'mono ' + cls }, formatDelta(delta))
+				]);
+			}
+			var children = [
+				E('div', { 'class': 'bb-dryrun-head' }, [
+					UI.tag(warnings.length ? '通过（含风险提示）' : '沙箱通过', warnings.length ? 'warn' : '')
+				].concat(meta)),
+				E('div', { 'class': 'bb-dryrun-kpis' }, [
+					kpi('节点 (proxies)', s.proxies),
+					kpi('代理组 (groups)', s.proxy_groups),
+					kpi('规则 (rules)', s.rules)
+				])
+			];
+			if (s.proxy_groups && (s.proxy_groups.added && s.proxy_groups.added.length || s.proxy_groups.removed && s.proxy_groups.removed.length)) {
+				var gParts = [];
+				if (s.proxy_groups.added && s.proxy_groups.added.length) gParts.push('新增代理组：' + s.proxy_groups.added.join('、'));
+				if (s.proxy_groups.removed && s.proxy_groups.removed.length) gParts.push('移除代理组：' + s.proxy_groups.removed.join('、'));
+				children.push(E('div', { 'class': 'bb-dryrun-detail small' }, gParts.join('；')));
+			}
+			if (s.rules && Array.isArray(s.rules.added_preview) && s.rules.added_preview.length) {
+				children.push(E('div', { 'class': 'bb-dryrun-detail' }, [
+					E('div', { 'class': 'small muted', style: 'margin-bottom:4px' }, '新增规则预览（共 +' + (s.rules.added_count || s.rules.added_preview.length) + ' 条）：'),
+					E('pre', { 'class': 'bb-dryrun-rules mono' }, s.rules.added_preview.join('\n'))
+				]));
+			}
+			if (warnings.length) {
+				children.push(E('ul', { 'class': 'bb-dryrun-warnings' }, warnings.map(function(w) { return E('li', {}, w); })));
+			}
+			container.replaceChildren.apply(container, children);
+		}
+		function openHistory(item) {
+			var list = E('div', { 'class': 'bb-history-list' }, [E('div', { 'class': 'small muted' }, '正在读取历史版本…')]);
+			var error = E('div', { 'class': 'hub-error', role: 'alert' });
+			var box = H.dialog('历史版本 · ' + item.name, [
+				E('p', { 'class': 'small muted', style: 'margin:0 0 10px' }, '每次修改保存会自动归档旧版，最多保留最近 10 个版本；回滚前也会自动备份当前内容。'),
+				list,
+				error
+			], [UI.button('关闭', function() { return box.close(); })]);
+			function previewSnap(entry) {
+				var pre = E('textarea', { 'class': 'field hub-code mono', rows: '16', readonly: true }, entry.content || '');
+				var pbox = H.dialog('快照预览 · ' + new Date((entry.mtime || 0) * 1000).toLocaleString(), [pre], [
+					UI.button('关闭', function() { return pbox.close(); }),
+					UI.button('回滚此版本', function() {
+						return H.confirm('确认回滚', '将脚本“' + item.name + '”恢复到此历史版本？当前代码会自动归档到历史记录。', '确认回滚', false).then(function(yes) {
+							if (!yes) return;
+							pbox.setBusy(true);
+							return restoreScript(item.name, entry.rev).then(UI.checked).then(refresh).then(function() {
+								report('已回滚脚本“' + item.name + '”');
+								return pbox.close(true).then(function() { return box.close(true); });
+							}).catch(function(err) { error.textContent = err.message; }).finally(function() { pbox.setBusy(false); });
+						});
+					}, 'primary', 'refresh')
+				]);
+			}
+			scriptHistory(item.name, '').then(UI.checked).then(function(res) {
+				var entries = Array.isArray(res.history) ? res.history : [];
+				if (!entries.length) {
+					list.replaceChildren(E('div', { 'class': 'bb-history-empty small muted' }, '暂无历史版本。下次修改并保存该脚本后会自动生成备份快照。'));
+					return;
+				}
+				list.replaceChildren.apply(list, entries.map(function(ent) {
+					var when = ent.mtime ? new Date(ent.mtime * 1000).toLocaleString() : ent.rev;
+					return E('div', { 'class': 'bb-history-row' }, [
+						E('div', { 'class': 'bb-history-meta' }, [
+							E('strong', {}, when),
+							E('span', { 'class': 'small muted mono' }, UI.bytes(ent.size) + ' · ' + (ent.lines || 0) + ' 行 · #' + ent.rev.split('-')[1])
+						]),
+						E('div', { 'class': 'button-row' }, [
+							UI.button('预览', function() {
+								error.textContent = '';
+								return scriptHistory(item.name, ent.rev).then(UI.checked).then(function(r) {
+									if (r.entry) previewSnap(r.entry);
+								}).catch(function(err) { error.textContent = err.message; });
+							}, 'small', 'eye'),
+							UI.button('回滚', function() {
+								error.textContent = '';
+								return H.confirm('确认回滚', '将脚本“' + item.name + '”恢复到 ' + when + ' 的版本？当前版本会自动保留在历史记录中。', '确认回滚', false).then(function(yes) {
+									if (!yes) return;
+									box.setBusy(true);
+									return restoreScript(item.name, ent.rev).then(UI.checked).then(refresh).then(function() {
+										report('已回滚脚本“' + item.name + '”');
+										return complete(box);
+									}).catch(function(err) { error.textContent = err.message; }).finally(function() { box.setBusy(false); });
+								});
+							}, 'small', 'refresh')
+						])
+					]);
+				}));
+			}).catch(function(err) {
+				list.replaceChildren();
+				error.textContent = '读取历史失败：' + (err.message || err);
+			});
+		}
 		function editCode(item, initialName) {
-			var original = null, dirty = false, saving = false, box;
+			var original = null, dirty = false, saving = false, box, lastDryRun = null;
 			var name = E('input', { 'class': 'field', 'aria-label': '脚本名称' }); name.value = item ? item.name : initialName || ''; name.readOnly = !!item;
 			var code = E('textarea', { 'class': 'field hub-code mono', rows: '16', spellcheck: 'false', 'aria-label': '脚本代码' }); code.value = item ? '' : TEMPLATE; code.disabled = !!item;
 			var error = E('div', { 'class': 'hub-error', role: 'alert' }), loading = E('div', { 'class': 'hub-save-state', role: 'status' }, item ? '正在读取脚本…' : '');
+			var dryResult = E('div', { 'class': 'bb-dryrun-result', hidden: true });
+			var usedProfiles = item ? related(item.name) : [];
+			var targetSelect = E('select', { 'class': 'field bb-select-compact', 'aria-label': '试运行目标订阅' }, [
+				E('option', { value: '' }, '自动匹配当前订阅 / 内置示例')
+			].concat(profiles.map(function(p) {
+				return E('option', { value: p.id }, (p.label || p.id) + (usedProfiles.some(function(u) { return u.id === p.id; }) ? '（已关联）' : ''));
+			})));
+			if (usedProfiles.length) targetSelect.value = usedProfiles[0].id;
+			var dryRunBtn = UI.button('沙箱试运行', function() {
+				error.textContent = '';
+				if (!code.value || !code.value.trim()) { error.textContent = '脚本内容为空'; return; }
+				var snapshot = code.value;
+				dryResult.hidden = false;
+				dryResult.className = 'bb-dryrun-result';
+				dryResult.replaceChildren(E('div', { 'class': 'small muted' }, '正在 bettbox-forge 沙箱中试运行并分析语义差异…'));
+				return jobResult(dryRunScript(snapshot, targetSelect.value)).then(function(res) {
+					lastDryRun = { passed: !!(res && res.ok && res.passed), code: snapshot };
+					renderDryRunResult(dryResult, res);
+				}).catch(function(err) {
+					lastDryRun = { passed: false, code: snapshot };
+					renderDryRunResult(dryResult, { ok: false, error: err && err.message || String(err) });
+				});
+			}, 'small', 'bolt');
+			dryRunBtn.disabled = !!item;
+			var dryBar = E('div', { 'class': 'bb-dryrun-bar' }, [
+				E('span', { 'class': 'small muted' }, '预检基线'),
+				targetSelect,
+				dryRunBtn
+			]);
 			[name, code].forEach(function(el) { el.addEventListener('input', function() { dirty = true; }); });
+			function doSave(value) {
+				saving = true; box.setBusy(true); error.textContent = '';
+				return saveScript(value, code.value, item ? '0' : '1').then(UI.checked).then(refresh).then(function() { dirty = false; report('脚本已保存'); return complete(box); }).catch(function(err) { error.textContent = err.message; }).finally(function() { saving = false; box.setBusy(false); });
+			}
 			var save = UI.button('保存脚本', function() {
 				var value = normalizeName(name.value);
 				if (!validName(value)) { error.textContent = '请输入有效的脚本名称'; return; }
 				if (!item && scripts.some(function(s) { return s.name === value; })) { error.textContent = '已存在同名脚本'; return; }
 				if (new TextEncoder().encode(code.value).length > 524288) { error.textContent = '脚本不能超过 512 KB'; return; }
-				saving = true; box.setBusy(true); error.textContent = '';
-				return saveScript(value, code.value, item ? '0' : '1').then(UI.checked).then(refresh).then(function() { dirty = false; report('脚本已保存'); return complete(box); }).catch(function(err) { error.textContent = err.message; }).finally(function() { saving = false; box.setBusy(false); });
+				if (lastDryRun && lastDryRun.code === code.value && !lastDryRun.passed) {
+					return H.confirm('试运行未通过', '最近一次沙箱试运行报错，确定仍要保存此脚本？', '仍要保存', true).then(function(yes) {
+						if (yes) return doSave(value);
+					});
+				}
+				return doSave(value);
 			}, 'primary', 'save'); save.disabled = !!item;
-			box = H.dialog(item ? '编辑代码' : '新建代码', [H.field('脚本名称', name), loading, H.field('JavaScript', code), error], [UI.button('取消', function() { return box.close(); }), save], {
+			box = H.dialog(item ? '编辑代码' : '新建代码', [H.field('脚本名称', name), loading, dryBar, dryResult, H.field('JavaScript', code), error], [UI.button('取消', function() { return box.close(); }), save], {
 				beforeClose: function() { return !saving && (!dirty || H.confirm('放弃修改', '代码有未保存的修改，确定放弃？', '放弃修改', true)); }
 			});
 			if (item) getScript(item.name).then(function(result) {
 				if (result.error || typeof result.content !== 'string') throw new Error(result.error || '脚本内容无效');
 				original = result.content; if (!box.element.isConnected) return;
-				code.value = original; code.disabled = false; save.disabled = false; loading.textContent = '';
+				code.value = original; code.disabled = false; save.disabled = false; dryRunBtn.disabled = false; loading.textContent = '';
 			}).catch(function(err) { if (box.element.isConnected) { loading.textContent = ''; error.textContent = '读取失败：' + err.message; } });
 		}
 		function remove(item) {
@@ -130,9 +300,10 @@ return baseclass.extend({
 				var box, data = Object.assign({}, item.source || {}, { options_count: count(item) });
 				box = H.dialog('脚本版本', versionCard(data, item.size), [UI.button('关闭', function() { return box.close(); })]);
 			}, 'text', 'info');
+			var historyBtn = action('历史版本' + (item.history_count ? ' (' + item.history_count + ')' : ''), function() { openHistory(item); }, 'text', 'clock');
 			var removeButton = action('删除脚本', function() { return remove(item); }, 'text bb-delete', 'close'); removeButton.disabled = related(item.name).length > 0;
 			if (removeButton.disabled) removeButton.title = '请先解除订阅关联';
-			details.append(summary, E('div', {}, [action('编辑代码', function() { editCode(item); }, 'text', 'code'), action('更新来源', function() { sourceDialog(item, false); }, 'text', 'link'), version, removeButton]));
+			details.append(summary, E('div', {}, [action('编辑代码 / 试运行', function() { editCode(item); }, 'text', 'code'), historyBtn, action('更新来源', function() { sourceDialog(item, false); }, 'text', 'link'), version, removeButton]));
 			details.addEventListener('toggle', function() { if (details.open) host.querySelectorAll('details[open]').forEach(function(other) { if (other !== details) other.open = false; }); }); return details;
 		}
 		function count(item) { return Object.prototype.hasOwnProperty.call(counts, item.name) ? counts[item.name] : item.source && item.source.options_count != null ? item.source.options_count : null; }

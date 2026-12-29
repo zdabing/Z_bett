@@ -44,6 +44,11 @@ if (request.kind == 'exit') {
 	if(!(args[0] in ['import','check','update']) || length(args)!=(args[0]=='check'?2:3))die('bad script action');
 	command='ucode /usr/libexec/bettbox/script-update.uc';
 	for(let arg in args)command+=' '+q(arg);
+} else if (request.kind == 'script-dryrun') {
+	if (length(args) > 1) die('bad script dryrun args');
+	let sid = args[0] ?? '';
+	if (length(sid) && !match(sid, /^sub[A-Za-z0-9]+$/)) die('bad script dryrun sid');
+	command = 'ucode /usr/libexec/bettbox/script-dryrun.uc ' + q(dir + '/input') + (length(sid) ? (' ' + q(sid)) : '');
 } else if (request.kind == 'profile-merge') {
 	let m_args = args;
 	if (args[0] == '--script') {

@@ -297,6 +297,14 @@ return view.extend({
 		var settingsButton = UI.button('测试设置', settings, 'bb-icon-only', 'settings');
 		settingsButton.setAttribute('aria-label', '测试设置');
 		var search = UI.search('搜索策略组或节点', function(value) { filter = value.trim().toLowerCase(); visibleCounts.clear(); draw(); });
+		try {
+			var initialGroup = new URLSearchParams(window.location.search).get('group');
+			if (initialGroup && initialGroup.trim()) {
+				var qInput = search.querySelector('input');
+				if (qInput) qInput.value = initialGroup.trim();
+				filter = initialGroup.trim().toLowerCase();
+			}
+		} catch (_) {}
 		var sort = E('select', { 'class': 'field', 'aria-label': '节点排序' }, [
 			E('option', { value: 'default' }, '默认排序'),
 			E('option', { value: 'delay' }, '延迟优先'),

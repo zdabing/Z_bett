@@ -15,3 +15,27 @@
 .bb-app .script-layout textarea.code-editor{display:block;width:100%;border:0;border-top:1px solid var(--bb-line);border-radius:0;resize:vertical}
 .bb-app .script-layout .bb-operation-state{padding:0 18px}
 @media(max-width:599px){.bb-app .bb-script-version{padding:13px}.bb-app .bb-script-version-head{gap:7px}.bb-app .bb-script-version-id{font-size:12px}.bb-app .bb-script-version-facts{gap:8px 18px}.bb-app .bb-script-source-row{align-items:flex-start}.bb-app .script-layout .panel-head>.button-row{width:100%}}
+.bb-app .bb-dryrun-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:10px 12px;border:1px solid var(--bb-line);border-radius:12px;background:var(--surface-solid,var(--surface))}
+.bb-app .bb-dryrun-bar .bb-select{flex:1 1 180px;min-width:150px}
+.bb-app .bb-dryrun-result{margin:0 0 12px;padding:12px 14px;border:1px solid var(--bb-line);border-radius:12px;background:var(--surface-solid,var(--surface));display:grid;gap:10px}
+.bb-app .bb-dryrun-result.is-pass{border-color:color-mix(in oklab,var(--bb-ok) 45%,var(--bb-line))}
+.bb-app .bb-dryrun-result.is-warn{border-color:color-mix(in oklab,var(--bb-warn) 45%,var(--bb-line))}
+.bb-app .bb-dryrun-result.is-error{border-color:color-mix(in oklab,var(--bb-danger) 48%,var(--bb-line));background:var(--danger-bg)}
+.bb-app .bb-dryrun-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bb-app .bb-dryrun-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.bb-app .bb-dryrun-kpi{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--bb-line);border-radius:10px;background:var(--surface-solid,var(--surface))}
+.bb-app .bb-dryrun-kpi-label{font-size:11px;color:var(--muted)}
+.bb-app .bb-dryrun-kpi strong{font-size:13px;color:var(--ink)}
+.bb-app .bb-dryrun-kpi small{font-size:11px;color:var(--secondary)}
+.bb-app .bb-dryrun-kpi small.is-up{color:var(--bb-ok)}
+.bb-app .bb-dryrun-kpi small.is-down{color:var(--bb-warn)}
+.bb-app .bb-dryrun-detail{color:var(--secondary)}
+.bb-app .bb-dryrun-rules,.bb-app .bb-dryrun-error{margin:0;padding:8px 10px;border:1px solid var(--bb-line);border-radius:8px;background:var(--subtle);font-size:11.5px;line-height:1.5;max-height:140px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.bb-app .bb-dryrun-error{color:var(--bb-danger);background:var(--surface-solid,var(--surface))}
+.bb-app .bb-dryrun-warnings{margin:0;padding-left:18px;font-size:12px;line-height:1.55;color:var(--bb-warn);display:grid;gap:4px}
+.bb-app .bb-history-list{display:grid;gap:8px;max-height:360px;overflow-y:auto}
+.bb-app .bb-history-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--bb-line);border-radius:12px;background:var(--surface-solid,var(--surface))}
+.bb-app .bb-history-meta{display:grid;gap:2px;min-width:0}
+.bb-app .bb-history-meta strong{font-size:13px;color:var(--ink)}
+.bb-app .bb-history-empty{padding:20px 8px;text-align:center}
+@media(max-width:599px){.bb-app .bb-dryrun-kpis{grid-template-columns:minmax(0,1fr)}}
